@@ -1,5 +1,5 @@
 ---
-description: Calibrate surveillance thresholds / tune scenarios with ATL-BTL evidence and the volume↔coverage trade-off
+description: Engine behind `/detection-health --tune` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <the scenario/rule to tune, and where the alert/behavioural data is>
 disable-model-invocation: true
 ---
@@ -42,6 +42,8 @@ data only):
    and the added/dropped population.
 6. Quantify the **volume ↔ coverage trade-off** at each candidate.
 
+**No threshold change ships without a segment-granular before/after alert-count diff** (shadow-diff rule, `docs/detection-health.md`) - the control that catches a change silently suppressing a segment before production does.
+
 Running these analyses (the ATL/BTL tests, the dry-run) **executes code**, so it needs the
 execution-consent gate (CLAUDE.md §7); if the guard blocks, ask the user to grant consent (it is
 human-only) - never work around it. Without consent the calibration stays 🧠 inferred.
@@ -50,7 +52,7 @@ human-only) - never work around it. Without consent the calibration stays 🧠 i
 proposed thresholds + statistical rationale, ATL/BTL evidence, dry-run volumes, recommendation
 with expected effect at the firm's volumes, and the obligation cited. Record each accepted/
 rejected candidate in the **tuning decision register** (`docs/templates/tuning-decision-register.md`);
-ongoing monitoring MI specs use `docs/templates/mi-spec.md`. Save under `artifacts/`,
+ongoing monitoring MI specs use `docs/templates/mi-spec.md`. Save under `VSIT/engagements/`,
 render to `.html`.
 
 **5. Close - don't dead-end.** State the recommendation and the evidenced trade-off, then offer:

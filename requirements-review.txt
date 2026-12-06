@@ -2,12 +2,17 @@
 # required to use the team or run tests). Install with:
 #   pip install -r requirements-review.txt
 #
-# Non-Python analysers install via the OS package manager - see the README "Code-review
-# tooling" table. Of the seven officially supported, configurable tools (code-reviewer.md),
-# gitleaks and shfmt are the two non-Python ones and are NOT here for that reason (apt/brew,
-# not pip). ShellCheck/PSScriptAnalyzer/Checkstyle/PMD/SpotBugs/scalafmt are best-effort,
-# not individually configurable - same README table.
-ruff>=0.5
+# Non-Python analysers are NOT here - a wheel cannot carry a Go or Haskell binary. Since
+# 2026-09-12 the installer downloads gitleaks, shfmt, shellcheck and osv-scanner from their
+# own GitHub releases into ~/.local/bin, so they no longer need apt/brew/go either; see
+# install_helper.py's release-binary table and the README "Code-review tooling" table.
+# PSScriptAnalyzer/Checkstyle/PMD/SpotBugs/scalafmt still need a JDK, coursier or
+# PowerShell and stay best-effort hints - same README table.
+# Pinned to the exact version CI uses (.github/workflows/ci.yml lint job) - ruff format is
+# version-sensitive, so a local `pip install -r requirements-review.txt` that floated to
+# whatever ruff shipped this week could disagree with CI on formatting/lint rules (T-6,
+# 2026-09-12 test-quality audit). Bump both together, never just one.
+ruff==0.15.20
 black>=24.0
 mypy>=1.10
 bandit>=1.7
@@ -17,3 +22,40 @@ sqlfluff>=3.0
 # with --config auto, its per-run ruleset fetch) with no reliable offline mode found - live
 # corp-proxy reports showed them hanging rather than failing fast. See code-reviewer.md and
 # scripts/check-review-tools.sh for the full removal rationale.
+
+# Code intelligence (2026-08-26). Not an analyser - these sharpen codebase ORIENTATION:
+# repo_skeleton's tree-sitter tier gives exact symbols and exact line ranges for ~15
+# languages, where without them it falls back to stdlib ast for Python and pattern matching
+# for everything else. On a Java/Scala/C#/SQL estate, which is what surveillance systems are
+# made of, that is most of the value.
+#
+# Optional in the strongest sense: the tier is a soft probe, so a machine that cannot
+# install these behaves exactly as it did before they existed. Deliberately NOT vendored -
+# ~29MB across platforms, and the core is not abi3, so it would need a wheel per Python
+# version and go stale every release. Install via `virt-surv` Advanced > Code intelligence,
+# or `python install_helper.py --code-intel`, or directly from this file.
+tree-sitter>=0.21
+# NOT pinned to a major (owner's call, 2026-08-27: "we don't want to pin an old out of
+# date version"). Worth knowing what that means, because it is not merely a version choice.
+# From 1.0 the pack stopped bundling grammars: the wheel carries none, and a parser request
+# for an uncached language fetches a manifest and a platform bundle from a GitHub release,
+# then dlopens the downloaded .so. Measured: warm cache offline is fine; COLD cache offline
+# raises DownloadError, and on a proxy that black-holes rather than refuses it hangs.
+#
+# So the fetch is handled where it is safe rather than forbidden: install_helper's
+# code_intel_step PRE-WARMS every language this team supports, once, with a human watching a
+# terminal - and repo_skeleton refuses to trigger a download at runtime at all (it checks the
+# grammar cache first and falls through to the pattern tier if a language is not there).
+# Runtime therefore never reaches the network on any version, and an un-warmed language
+# costs accuracy rather than a hang.
+tree-sitter-language-pack>=0.9
+
+# The language analysers the installer can install with no admin rights (2026-09-12, owner:
+# the full check listed every language-specific analyser as "not installed" and left the
+# user a list of apt/brew/go/npm commands to run by hand). bashate is the Bash style
+# checker; ast-grep-cli is the PyPI build of ast-grep and is what provides the `ast-grep`
+# and `sg` commands - the name scripts/check-review-tools.sh actually probes for. Both are
+# plain wheels, which is why they are here rather than in the release-binary set
+# (gitleaks, shfmt, shellcheck) the installer downloads from GitHub.
+bashate>=2.1
+ast-grep-cli>=0.28

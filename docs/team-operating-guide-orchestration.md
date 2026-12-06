@@ -30,6 +30,16 @@
     outstanding list written, "NOT closed - resuming tomorrow" said plainly). The budget is
     advisory pacing - the org-side spend limit stays the hard stop; the point is to reach a
     day boundary at a gate, never mid-review.
+  - **The Deep and Audit review facet fan-out is a sanctioned, priced shape, not a breach of
+    "leanest set" (2026-09-13 framework review, step 4.7).** A Deep or Audit review dispatches
+    one `code-reviewer` pass per facet (security; correctness and bugs; architecture and
+    design for Deep/Audit), concurrently and each in a fresh context, then one verification
+    pass that re-tests every surviving Critical/High, then `review-scorer`; the facet count is
+    adaptive (a small diff folds correctness and security into one pass). Priced: each extra
+    opus pass is roughly 1.67x a sonnet pass, so a three-facet Deep review runs at about
+    three to four times the cost of the consolidated single pass it replaced, in exchange for
+    lenses that do not degrade as the window fills. The sizing line states the facet count and
+    why, like any other count; `/deep-review` references this shape rather than arguing for it.
   - **When the count is 2 or more with no dependency between them, name the dispatch mechanism
     in that SAME statement, not as a separate later decision.** Live evidence, not a guess: a
     2026-08-08 test where the right-sizing line said "Ravi and Layla run first and concurrently"
@@ -37,7 +47,7 @@
     call attempted at all - the exact failure this rule exists to prevent. The SAME day, a
     right-sizing line that explicitly said "...dispatched together via the Workflow tool (this
     session's default parallel-dispatch path)" as part of stating the plan actually did dispatch
-    via Workflow, 8 agents, genuinely concurrent. The only difference between the two was
+    via Workflow, 8 agents, concurrent. The only difference between the two was
     whether the mechanism was named inside the commitment itself. So the right-sizing line for
     2+ independent agents is not "N specialists, dispatched concurrently" - it is "N specialists,
     dispatched via the Workflow tool" (default path) or "N specialists, dispatched as N Task
@@ -59,6 +69,24 @@
   deliverables. Numeric
   heuristic: simple fact-finding → 1 agent, 3-10 tool calls; direct comparison → 2-4 agents,
   10-15 calls each; full delivery → the minimal sufficient chain.
+- **The scope-routing decision is drafted once, not narrated then revised at length**
+  (ISRT 2026-09-16 live report: an auto-mode 7-model effectiveness review reached 3% context
+  headroom - auto-compact about to fire - at the exact moment its 3 specialists were
+  dispatched and still `Initializing…`, zero tool uses. The condensed-return budget already
+  governs what comes back FROM a specialist; nothing governed what Morgan writes deciding to
+  dispatch one - a routing table drafted, found over-scoped (a build/fix stage that had no
+  business being there - the ask was "assess", not "fix"), and rewritten in place cost the
+  planning pass twice over, before any actual review work began). State the routing decision
+  in the right-sizing line's own shape - who, why, which lane per the routing table - and
+  correct it there if it's wrong; a full second draft of the routing prose is the smell that
+  the first read of the ask was rushed, not a normal planning step.
+  - **In auto mode specifically, check headroom before a fan-out that size, not after.**
+    Nobody is there to notice auto-compact landing mid-dispatch and summarizing away the
+    scoping reasoning right when reconciling the specialists' returns will need it most. If
+    context is already tight before a multi-agent dispatch, the auto-mode park rule applies
+    here too (`.claude/skills/engage/references/auto-mode.md`, "Park, never guess") - park
+    cleanly at the gate rather than
+    dispatch into a compaction.
 - **Dispatch independent calls concurrently.** Right-sizing
   decides *who* to engage; this rule decides *how to issue the calls once that's decided* - and
   the right-sizing bullet above now requires naming that mechanism in the SAME statement as the
@@ -117,6 +145,34 @@
     tool-uses**. (Live failure, reproduced twice: 2026-08-07 and 2026-08-08, exactly that shape
     of fan-out went out as lone calls across separate turns both times, and the serialised
     waiting dominated each run's wall-clock time.)
+- **Do not pre-empt a HEALTHY agent - do take over from a FAILED one, and say so.** The test
+  is not "is it still running", it is **has the delegated work actually been produced**.
+  (Live 2026-08-24: a synthesis step stalled - six attempts, no progress for 3 minutes each,
+  43 minutes total, then a hard failure - while the five analysis agents beneath it had all
+  completed and written their outputs. Morgan read those completed outputs and wrote the
+  Delivery Report herself. That was correct: the analysis was done, only the aggregation was
+  hung, and waiting longer would have bought nothing.)
+    1. **While an agent is working normally, leave it.** Do not read the raw inputs it was
+       dispatched to summarise - the fan-out exists to keep them OUT of your context, and
+       pulling them in pays the whole cost the delegation avoided, on top of the agent's.
+       Do not write the artifact it was told to write: you get two versions and a race.
+    2. **Once it has failed or stalled, taking over is right, not a violation.** A stalled
+       agent is not going to finish, and an engagement blocked behind one is worse than a PM
+       doing the last step.
+    3. **Distinguish the two cases by what exists on disk.** Completed upstream outputs mean
+       the expensive work is done and you are finishing it. Missing outputs mean you would be
+       REDOING it - park or re-dispatch instead.
+    4. **Record it either way.** If you produced an artifact an agent was briefed to produce,
+       say so in the artifact and in the state: who actually wrote it and why. An evidence
+       trail that implies an independent pass which never happened is the real failure here -
+       far worse than the takeover itself.
+    5. **Author it FROM ITS TEMPLATE, not from memory.** A taken-over artifact is the one most
+       likely to drift from house format, because the agent that would have reached for the
+       template is the one that failed. (Live 2026-08-24: a taken-over Delivery Report came
+       out with an improvised document-control block that rendered as three ragged lines
+       instead of one - the template and renderer were both fine, the authoring skipped
+       them.) Open `docs/templates/delivery-report.md` and fill it in; a report nobody can
+       skim is a report nobody reads.
 - **Split a large, multi-component review instead of one whole-diff call.** A single review
   spanning multiple components (frontend + backend + infra in one pass) both loses focus and
   risks a request timeout on a corporate proxy between Claude Code and Anthropic (live report,
@@ -128,7 +184,7 @@
   above describes - dispatch them per that rule (the Workflow path when on and available,
   otherwise one message, multiple Task calls - never one per turn). **Each component-scoped
   reviewer call writes its own findings pack directly**, to its own component-qualified path
-  (`artifacts/<slug>/data/findings-<slug>-<component>.jsonl`, e.g. `findings-<slug>-backend.jsonl`
+  (`VSIT/engagements/<slug>/data/findings-<slug>-<component>.jsonl`, e.g. `findings-<slug>-backend.jsonl`
   - never the shared canonical name), and returns only a short confirmation (finding counts +
   its own pack path), not its findings as prose text. This used to be the other way round
   ("returns findings as text, never writes directly") specifically to stop multiple calls
@@ -217,6 +273,13 @@
   a computed/executed number, **📄 "coded" for an explicit literal read from source with nothing run**
   (never let a read constant masquerade as 📊 measured) - see the legend in
   `docs/WAYS-OF-WORKING.md`). Prefer an adversarial second look over duplicated work.
+  **A transcribed verdict must match the source's substance, or say why it doesn't** (ISRT
+  2026-09-15): challenging is expected and can legitimately change a *finding*, but when a
+  specialist's own verdict wording (e.g. "needs data we don't have") reappears in the delivery
+  report as something substantively different ("not effective as written"), that gap is either
+  your synthesis - say so, with a pointer to the source artifact - or a transcription drift to
+  fix. Silent divergence reads as the source and the report disagreeing with no explanation,
+  indistinguishable from an error.
 - **Agents self-verify before returning** - plan, then check output against the brief; state any
   gap rather than hiding it (a flagged gap is cheap, a silent one is a defect). (Anthropic guidance;
   see `docs/agent-design.md`.)
@@ -224,3 +287,39 @@
   from opus for orchestration, so sonnet is the default; opus remains available per-project for
   critical/high-stakes engagements (`install_helper.py`, menu option 8, or
   `--model-project . --model opus`).
+
+## Exploration discipline (2026-08-18, evidence-based)
+
+Every search round-trip is a full model turn re-reading the whole context; the measured
+evidence (Agentless's $0.34/issue skeleton-walk localisation, RepoGraph's +32.8%
+resolve-rate from a code graph, Anthropic's own "infinite exploration" warning) says
+structure-first beats search-first at this repo scale. Five rules, for Morgan and every
+dispatched agent alike:
+
+1. **Orientation before any search**: the codebase map, the brief's file list, or ONE
+   `repo_skeleton` call - never an opening grep on a concept word.
+2. **Search budget**: after 2-3 misses, stop guessing synonyms - read the skeleton or
+   the likeliest file whole instead. A miss spiral is the worst documented failure mode.
+3. **Read small files whole** (one Read beats three greps plus their per-turn context
+   tax) - **small means under ~150 lines**. Above ~400 lines, take one symbol with
+   `<python> -m scripts.repo_skeleton --slice FILE:SYMBOL` (typically ~1% of a whole-file
+   read), a window with Grep `-C`, or Read with offset/limit. Between the two, judge.
+4. **Batch independent lookups into one turn** - parallel calls, alternation patterns
+   (`rg 'foo|bar'`) - never serial single greps.
+5. **Grep is pinpoint symbol lookup, never exploration or coverage proof**: search for
+   names the map or a read file already gave you; "who uses X" goes to the import graph.
+   **Count before content** on anything that might hit a repeated key - `output_mode:
+   "count"` first, then a targeted block - or set `head_limit`. Two greps in one live
+   review returned 80 and 50 near-identical config lines.
+
+**Rules 3 and 5 are enforced, not merely stated** (`scripts/exploration_redirect.py`,
+2026-08-26). In an engaged session a whole-file Read of a large file, or a content-mode
+Grep with no `head_limit`, is redirected once with the cheap alternatives named; repeating
+the same call proceeds. That mechanism exists because these rules were already written,
+copied verbatim into `code-reviewer.md`, and a live review still spent an estimated 25k
+tokens doing exactly what they forbid. Advisory tier: dormant sessions are untouched, and
+`read_nudge_lines: 0` in `VSIT/config/preferences.json` opts a project out.
+
+Briefs remain the sharing mechanism: exploration results travel as file lists with
+one-line roles, so downstream agents read named files instead of re-searching
+(the map-first briefing rule, `docs/review/agent-router.md`).

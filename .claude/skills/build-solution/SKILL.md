@@ -1,5 +1,5 @@
 ---
-description: Build an end-to-end solution from a set of requirements (orchestrator-workers)
+description: Engine behind `/build` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <path to requirements pack / BRD+FSD, or describe it>
 disable-model-invocation: true
 ---
@@ -63,7 +63,7 @@ Run the **orchestrator-workers** pattern, agile and iterative:
    Criticals, then a separate call for the Mediums, with no re-review in between and no stated
    reason for the gap) is pure overhead - each call re-spins a subagent and reloads context for
    findings the builder could have fixed together (2026-08-04 eval trace: `process-full-lifecycle`
-   did exactly this). A NEW fix call is warranted when a **re-review** surfaces genuinely new
+   did exactly this). A NEW fix call is warranted when a **re-review** surfaces new
    findings, not to stagger one review's own findings by severity. **A fix that changes
    externally visible behaviour (a new failure mode, changed output, changed permissions)
    includes updating the FSD/README/docstrings in the SAME fix call** - docs currency is a
@@ -78,7 +78,7 @@ Run the **orchestrator-workers** pattern, agile and iterative:
    disposition stale, and compliance flagged the pack contradicting itself). If someone else
    must make the pack update, brief them with the decision text verbatim, the pack path, and
    the exact target value, so the call is a write, not a re-investigation.
-   **Record each pass/fix/re-review hand-off in the Delivery Report's iteration log (§1a)
+   **Record each pass/fix/re-review hand-off in the Delivery Report's iteration log (§2a)
    as it happens**, journey strip included.
 5. **Maintain the RTM** (`docs/templates/rtm.md`): every requirement → code → test →
    obligation. A gap is a blocker - surface it to the user. Record significant design decisions
@@ -87,7 +87,7 @@ Run the **orchestrator-workers** pattern, agile and iterative:
 7. **Meet the Definition of Done** (`docs/DEFINITION-OF-DONE.md`) and run `/handover`.
    **By default deliver one consolidated Delivery Report** (`docs/templates/delivery-report.md`
    - RTM, review, performance, compliance, QA, handover, change/ops as sections); split into
-   separate artifacts only if asked. Save under `artifacts/`, as `.md` and rendered `.html`.
+   separate artifacts only if asked. Save under `VSIT/engagements/`, as `.md` and rendered `.html`.
    Confirm the **project's test suite** passes (use the target's framework - `pytest`, Pester,
    JUnit/ScalaTest, Jest, etc. - not an assumed one) and record the exact command. Running tests
    needs the execution-consent gate (CLAUDE.md §7); if the guard blocks, ask the user to grant it

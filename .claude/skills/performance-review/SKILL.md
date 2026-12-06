@@ -1,5 +1,5 @@
 ---
-description: Static performance & scalability review against target data volumes (findings inferred; profiling is a future opt-in)
+description: Engine behind `/review --focus performance` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <path/glob or component to review> [at <volume/SLA> if known]
 disable-model-invocation: true
 ---
@@ -76,7 +76,7 @@ tool-uses in this ONE response, before reading any of their results:
    benchmark that would confirm it**. If you couldn't measure, say so in tooling coverage rather
    than upgrading a guess to a fact.
 5. **Score & filter** *(delegate to `review-scorer`, haiku - after `performance-reviewer`'s pack
-   exists: the scorer pass is the one genuinely sequential step, same as `/deep-review`)* - apply
+   exists: the scorer pass is the one sequential step, same as `/deep-review`)* - apply
    `docs/code-review-method.md`'s confidence rubric to the pack's candidate findings and produce
    the `Found N · Reported R · Filtered F` counts. Performance findings are not in the never-filter
    regulated list, so this is genuine filtering (unlike compliance/model-validation packs) - trim
@@ -101,14 +101,14 @@ profiling** requires the **execution-consent gate** (CLAUDE.md §7) - the defaul
 static / 🧠 inferred, so don't promise measured before/after unless execution has been consented.
 **The report is rendered from a findings pack, not hand-authored** (`docs/review/output-format.md`,
 schema `docs/review/findings-schema.json`). `performance-reviewer` writes the findings itself,
-directly, to `artifacts/<slug>/data/findings-performance-<slug>.jsonl` with **`"kind":
+directly, to `VSIT/engagements/<slug>/data/findings-performance-<slug>.jsonl` with **`"kind":
 "performance"`** (the `performance-` prefix so it cannot collide with a code-review pack of the
 same engagement; it holds a Write grant scoped to exactly this path, mechanically enforced): each finding the five named
 fields (`basis` = 📊 measured / 📄 coded / 🧠 inferred as per the static-only rules above) **plus the
 optional `current_cost` / `projected_cost` / `gain`** fields; workload/targets and the total saved
 in `executive_summary`. Read it back rather than re-authoring it, then run
 **`<python> -m scripts.check_artifacts --fix`** (allow-listed): it validates the pack and renders
-the workspace's `artifacts/<slug>/PERF-<slug>.md` + `.html` (render is CLOSE-only, ADR-010: `set-status closing` first; the `kind` drives the `PERF-`
+the workspace's `VSIT/engagements/<slug>/PERF-<slug>.md` + `.html` (render is CLOSE-only, ADR-010: `set-status closing` first; the `kind` drives the `PERF-`
 prefix and the per-finding cost/gain line). Don't hand-author or hand-edit the report.
 (`<python>`: the `INTERPRETER=` word the step-0 probe printed, verbatim, never re-probed; direct invocation and plugin-mode paths: `.claude/skills/.shared/run-mode.md`).
 
@@ -125,3 +125,11 @@ together with its index row via `<python> -m scripts.engagement_state init` + `a
 signed off as Morgan, then `<python> -m scripts.check_artifacts --fix` and act on whatever it
 still flags. A pause on unanswered user input is ⛔ BLOCKED said out loud, interim output takes
 pass-scoped names, and `delivery-report.md` + the summary email are written at ✅ close only.
+
+**If a reviewer pass crashes, times out or returns nothing:** re-dispatch it **once**; if the
+second attempt also fails, STOP and tell the user which pass failed (error text verbatim),
+record `REVIEW-INCOMPLETE` in the log and the pack's `limitations`, retag every downstream
+finding 🧠 inferred, and say "REVIEW-INCOMPLETE - <pass> did not run" in the verdict. Then
+check the retag mechanically with `<python> -m scripts.eval_score --check-tag-basis
+<pack>.jsonl` (exits 1 if a finding still claims `basis: measured`). Full rule:
+`.claude/skills/.shared/workflow-dispatch.md` §A reviewer pass that crashes.

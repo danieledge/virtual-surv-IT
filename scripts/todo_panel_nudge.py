@@ -11,6 +11,11 @@ driver) and its live content is not observable from outside the running turn (ep
 never persisted) - so this cannot verify compliance the way dod_stop_gate.py verifies
 DoD findings from disk. It can only nudge at the structurally right moment.
 
+Not every session has the tool (2026-09-14, live plugin-mode session on a corporate box:
+"no TodoWrite tool in this session"). The nudge cannot see that either, so its wording
+covers both cases: mirror the gates if the tool is there; if not, the engagement state file
+is the progress view, said once, and the same marker is recorded so this stays quiet.
+
 Self-suppressing WITHOUT the hook writing state (every hook in this repo stays
 read-only - engagement-state.json is mutated only via engagement_state.py commands, by
 the model): the nudge asks Morgan to record `log-note "todo-panel-seeded"` once the
@@ -20,7 +25,7 @@ become the console noise the task-list feature exists to avoid) - after the mark
 appears, silent for the rest of the engagement, including through close.
 
 Deliberately narrow, matching dod_stop_gate.py's low-noise design:
-  * fires only while a pack is genuinely gated (open/closing; the flat pack's pre-0.31
+  * fires only while a pack is gated (open/closing; the flat pack's pre-0.31
     open/blocked/closing semantics) AND `phase` has reached "delivery" or "close" - the
     point the operating guide names ("the moment the plan is agreed");
   * nudges once per stop cycle (the Stop hook's `stop_hook_active` flag, same loop-safety
@@ -41,6 +46,30 @@ import os
 import sys
 from pathlib import Path
 
+
+def _vsit_paths():
+    """The layout resolver (VSIT migration), imported lazily.
+
+    Lazy because this file may run standalone from a bare clone where `scripts/` is not yet
+    on sys.path - the same reason the other cross-script imports here are deferred.
+
+    Searches its own directory AND a sibling `scripts/`, because this file also exists as a
+    staged copy under `scripts/staged_hooks/`, which the human applies. A first version
+    looked only beside __file__ and the staged copy died with ModuleNotFoundError - caught
+    by the tests that run the staged copies directly, which is what they are for."""
+    import sys as _sys
+
+    _here = Path(__file__).resolve().parent
+    for _candidate in (_here, _here.parent, _here.parent / "scripts"):
+        if (_candidate / "vsit_paths.py").is_file():
+            if str(_candidate) not in _sys.path:
+                _sys.path.insert(0, str(_candidate))
+            break
+    import vsit_paths
+
+    return vsit_paths
+
+
 _GATED_PHASES = ("delivery", "close")
 _SEEDED_MARKER = "todo-panel-seeded"
 
@@ -60,13 +89,12 @@ def _reason(slug: str | None, phase: str) -> str:
         else f'engagement_state log-note "{_SEEDED_MARKER}"'
     )
     return (
-        f"🎩 Task-panel nudge (Stop hook, warn-first, one-time) for {name}: its phase just "
-        f"reached '{phase}' and the operating guide's 'native task-list progress' rule "
-        "applies - seed one todo per planned gate (brief → build → tests → review → QA "
-        "→ DoD gate → close) via TodoWrite if you have not already, keeping exactly one "
-        "in_progress and ticking each as its evidence lands. Once the panel reflects the "
-        f"current gates, record `{log_note}` so this reminder never fires again for this "
-        "engagement. (One-time nudge - it will not repeat this stop cycle regardless.)"
+        f"🎩 Task-panel nudge (Stop hook, one-time) for {name}: its phase reached '{phase}'. "
+        "If the TodoWrite tool is available in this session, mirror the gates into the native "
+        "task list (one todo per planned gate: brief → build → tests → review → QA → DoD gate "
+        "→ close; exactly one in_progress; tick each as its evidence lands). If it is not, "
+        "engagement-state.json is the progress view - say so once. Either way, record "
+        f"`{log_note}` so this reminder does not fire again for this engagement."
     )
 
 
@@ -136,7 +164,7 @@ def main() -> int:
         return 0
 
     cwd = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or Path.cwd())
-    artifacts = cwd / "artifacts"
+    artifacts = _vsit_paths().engagements_dir(cwd)
     if not artifacts.is_dir():
         return 0
 
@@ -148,9 +176,9 @@ def main() -> int:
     # mismatch, means a dormant session - stay silent.
     session_id = data.get("session_id")
     try:
-        stamped = json.loads(
-            (artifacts / ".team-session.json").read_text(encoding="utf-8")
-        ).get("session")
+        stamped = json.loads((artifacts / ".team-session.json").read_text(encoding="utf-8")).get(
+            "session"
+        )
     except Exception:
         stamped = None
     if not session_id or stamped != session_id:

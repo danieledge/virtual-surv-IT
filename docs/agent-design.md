@@ -36,7 +36,7 @@
    its own pack directly, halving that cost - but a bare `Write` grant is a much bigger
    blast radius than "author one JSON file", so unlike the build agents' project-wide Write
    access, this grant is scoped to exactly one path pattern
-   (`artifacts/<slug>/data/findings-*.jsonl`) and **mechanically enforced**, not just
+   (`VSIT/engagements/<slug>/data/findings-*.jsonl`) and **mechanically enforced**, not just
    prompted: `guard-findings-pack-write.py` (a PreToolUse hook keyed on the `agent_type`
    field Claude Code provides for subagent tool calls) blocks any Write from these four
    agents that doesn't match that shape.
@@ -55,7 +55,10 @@
    own findings-pack JSONL.
 3. **Match the model to the work (see §2).** Cheap tier for mechanical, top tier only where it
    changes outcomes.
-4. **Right-size every engagement.** Multi-agent costs ~15× the tokens; the PM uses the *leanest*
+4. **Right-size every engagement.** Fan-out is priced per spawn from `engagement_state
+   budget-status`, not from a blanket multiplier (the old "~15×" is a multi-agent-vs-chat
+   figure; 3-10x is the current vs-single-agent number, and neither prices a small
+   cold-context spawn correctly). The PM uses the *leanest*
    set that fits (a narrow change → one builder + one reviewer, not the whole team) and states the
    intended agent count out loud at the gate (CLAUDE.md §6).
 5. **Coordinate through artifacts, not chatter (the "blackboard").** Subagents can't talk to each
@@ -85,17 +88,17 @@ re-checked by another specialist or by the PM's own challenge pass can safely ru
 of the orchestrator's own tier; a specialist that is the **final, independent word with no
 downstream re-check** must be opus itself, since nothing else catches its mistakes. Reserve opus for
 judgment that is **(a) the final, independent word with no downstream re-check**, **(b) deep/subtle
-enough that a miss is costly and hard to catch**, or **(c) genuinely novel design**. Everything
+enough that a miss is costly and hard to catch**, or **(c) novel design**. Everything
 evidenced and re-checkable → **sonnet**. Purely mechanical → **haiku**.
 
 | Agent | Tier | Why this tier |
 |---|---|---|
 | `model-validator` | **opus** | The *last word* on model soundness; adversarial; nobody re-checks it. |
 | `compliance-reviewer` | **opus** | Final audit/DoD gate before handover; a missed audit-trail/secret/PII is high-consequence and unchecked downstream. |
-| `code-reviewer` | **opus** | Subtle cross-language **security** judgement analysers miss; high blast radius. **Depth-tiered at dispatch since 2026-08-17**: Audit-depth passes ride this opus frontmatter (the pack is the final audit word); Deep-depth passes dispatch with a `sonnet` override by default (independently scored + PM-challenged), opus opt-in priced at the review menu; Quick runs in-session and never spawns it at all. |
+| `code-reviewer` | **opus** | Subtle cross-language **security** judgement analysers miss; high blast radius. **Depth-tiered at dispatch (revised 2026-09-13)**: Audit AND Deep now both ride this opus frontmatter (opus is ~1.67x sonnet, not 5x, so depth is cheap insurance; the sonnet default was retired). A `sonnet` opt-out is priced at the review menu for cost-pinched estates; Quick runs in-session and never spawns it at all. |
 | `ml-engineer` | **opus** | Novel ML/NLP **design**; subtle failure modes (leakage, overfitting) are cheaper to avoid than to catch and re-do. |
 | `business-analyst` | sonnet | Structured elicitation/spec work; re-checked against the SME packs, by reviewers and the PM. |
-| `rules-developer` | sonnet | Detection code + tests, built **from a spec validated against the `docs/sme/` packs** and independently reviewed (code + compliance) before merge - two checks up front that `ml-engineer`'s *novel* design lacks (its validation is post-build). **A specific engagement may escalate to opus for genuinely novel/complex scenario logic** where a subtle miss is as costly as a model error; the tier is per-engagement, the default sonnet. |
+| `rules-developer` | sonnet | Detection code + tests, built **from a spec validated against the `docs/sme/` packs** and independently reviewed (code + compliance) before merge - two checks up front that `ml-engineer`'s *novel* design lacks (its validation is post-build). **A specific engagement may escalate to opus for novel/complex scenario logic** where a subtle miss is as costly as a model error; the tier is per-engagement, the default sonnet. |
 | `data-analyst` | sonnet | Evidenced exploratory analysis/MI; figures are checkable. |
 | `tuning-analyst` | sonnet | Threshold calibration backed by **evidence** (ATL/BTL, dry-run) and re-checked by `model-validator`/PM. |
 | `platform-engineer` | sonnet | Well-trodden pipeline/ETL/infra patterns. |
@@ -113,8 +116,7 @@ against the Opus 4.1-era ~5x premium ($15/$75 vs $3/$15 per million tokens). Opu
 $5/$25 - a **1.67x** ratio - so the retier-down lever saves far less than the intuition it was
 written under (roughly $1-2 per full review cycle), and the opus tier on the four final-word roles
 is now cheap insurance. Prefer keeping the tiers and spending the cost effort on right-sizing and
-caching (README §Token usage) instead; the retier lever remains documented for genuinely
-cost-pinched estates.
+caching (README §Token usage) instead; the retier lever remains documented for cost-pinched estates.
 
 **Verification-pass audit note (Opus 5, same date).** Anthropic's Opus 5 guidance is that the
 model self-verifies well enough that redundant verification scaffolding is pure cost. In THIS
@@ -153,9 +155,9 @@ separate SecOps agent - folded into `code-reviewer` + `platform-engineer`).
 | Best-practice item | Status | How |
 |---|---|---|
 | Frontmatter complete (name·description·tools·model) | ✅ | All 13. |
-| `tools:` least-privilege; advisors hold no general Edit | ✅ | Verified - zero advisors hold an unscoped Edit. (6 hold `Bash` for analysers/diffs, execution-gated §7; 4 hold `Write` and `Edit`, both scoped to their own findings-pack path only, mechanically enforced by `guard-findings-pack-write.py` - "no general Edit, Write+Edit scoped", not strictly "read-only".) |
+| `tools:` least-privilege; advisors hold no general Edit | ✅ | Verified - zero advisors hold an unscoped Edit. (6 hold `Bash` for analysers/diffs, execution-gated §7; 5 hold `Write` and `Edit` (the data-quality reviewer since 2026-09-13), both scoped to their own findings-pack path only, mechanically enforced by `guard-findings-pack-write.py` - "no general Edit, Write+Edit scoped", not strictly "read-only".) |
 | Description = clear when-to-use trigger | ✅ | Standardised "When the team is engaged, use for…"; overlaps removed. |
-| Model tiering (not all-one-tier; documented) | ✅ | §2 above; 4/11/1 split. |
+| Model tiering (not all-one-tier; documented) | ✅ | §2 above; 4/8/1 split (opus/sonnet/haiku), 13 total - checked against `.claude/agents/*.md` frontmatter by `tests/test_docs_consistency.py::test_agent_model_tiers_match_agent_design_table`. |
 | Reasonable agent count / no routing collisions | ✅ | §4; one historical overlap fixed. |
 | Orchestration: simplest pattern that fits | ✅ | Routing + orchestrator-workers via `/engage`; right-sizing doctrine. |
 | Non-overlapping delegation briefs | ✅ | PM gives objective · scope · inputs · output format (engage §5). |
@@ -167,6 +169,21 @@ separate SecOps agent - folded into `code-reviewer` + `platform-engineer`).
 *Maintenance: when you add/retier an agent, update §2 and the per-agent `model:` together;
 `tests/test_docs_consistency.py` checks each agent's `model:` against this table, so the test
 and this matrix are the guard against drift.*
+
+**Single source of truth, by fact.** The roster/tier/allow-list/hooks facts above are restated in
+prose in several places (CLAUDE.md, `docs/team-operating-guide.md`, `.claude-plugin/*.json`, this
+file); each restatement is a copy, not the record. The authoritative file for each fact, and what
+currently checks the copies against it:
+
+| Fact | Authoritative file | Checked by |
+|---|---|---|
+| Roster (who exists) | `.claude/agents/*.md` (one file per agent) | `tests/test_agent_count_references_match_filesystem` (README, `plugin.json` counts); no test yet diffs every prose *name* list against the directory listing - a drift in a name (not just a count) would not be caught. |
+| Model tiers | Each agent's own frontmatter `model:` field | `tests/test_docs_consistency.py::test_agent_model_tiers_match_agent_design_table` (this file's §2/§5 tables vs frontmatter). |
+| Execution-consent allow-list | `.claude/hooks/guard-code-execution.py`'s `_TEAM_SCRIPT_NAMES` | Not yet checked against CLAUDE.md §7's prose list - see the D-5/A-5 finding in the 2026-09-12 audit; `tests/test_guard_exec_team_allow.py` tests the guard's own behaviour but does not diff it against CLAUDE.md's enumerated names. |
+| Hook wiring (what fires, on what event) | `.claude/settings.json` (`hooks/hooks.json` is its plugin-mode mirror) | `tests/test_hooks_in_sync.py` (the two files agree with each other); no test diffs either against README's or CLAUDE.md's prose hook inventory. |
+
+Where a fact has no diffing test yet, treat the prose copies as advisory and the file in the left
+column as the tie-breaker on any disagreement.
 
 ## 6. Anthropic multi-agent standards - conformance
 
@@ -182,7 +199,7 @@ and this matrix are the guard against drift.*
 | Subagents **inherit no parent history** - put every input in the brief | ✅ | Stated in CLAUDE.md §6 delegation. |
 | Never vague briefs (they cause duplicated work / gaps) | ✅ | "the #1 failure is weak delegation" (CLAUDE.md §6). |
 | **Scale effort to complexity**; state the number of agents | ✅ | PM states intended agent count + why at the gate (`engage` §5). |
-| Budget **~15× tokens**; reserve multi-agent for high value | ✅ | "~15× the tokens" cited verbatim (CLAUDE.md §6). |
+| Budget fan-out cost; reserve multi-agent for high value | ✅ | Priced **per spawn** from `engagement_state budget-status` before any dispatch (CLAUDE.md §8), rather than by a blanket multiplier - the source guidance's "~15×" is a multi-agent-vs-chat figure and misprices a small cold-context spawn. |
 | **Tier models per role** (cheap routine, strong high-stakes) | ✅ | §2 - 4 opus / 8 sonnet / 1 haiku. |
 | Return **condensed results**; persist big outputs as **artifacts**, not via the orchestrator's context | 🟡 | Blackboard (Delivery Report / RTM) + a **hard ≤~1,500-token / ~30-line return budget** stated in the delegation brief and each agent's return instruction (operating guide §Orchestration; an over-budget return is a stated defect to trim, aligned to Anthropic's 1-2k-token sub-agent return), **backstopped by a hook**: `scripts/subagent_return_budget.py` is a PostToolUse hook on the `Task` matcher (wired in `.claude/settings.json` + `hooks/hooks.json`) that measures the actual return and gives Morgan one nudge when it is clearly over budget (trigger: 2× the stated ceiling, so a borderline return is never flagged). Still 🟡, for two reasons stated plainly: the hook fires **after** the return has landed, so it prompts a trim rather than preventing the context cost; and the token count is a `chars / 4` estimate (a hook has no access to the model's tokenizer). It is advisory by design - fails open, silent outside a live engagement. |
 | **Restrict tools per subagent** (limit blast radius) | ✅ | Least privilege; advisors hold no general Edit (Bash, where granted, is execution-gated §7; Write/Edit, where granted, are scoped to one findings-pack path and mechanically enforced). |
@@ -190,7 +207,7 @@ and this matrix are the guard against drift.*
 | Don't multi-agent when agents **share context / are tightly dependent** | 🟡 | We do multi-agent *coding* but via **chaining** (build → review), not parallel fan-out on interdependent code - the safe form of it. |
 | Humans in the loop; evals **early & small** | ✅ | Human sign-off (Definition of Done); PM returns at every gate; `tests/` is the small eval set. |
 | **External memory** for long horizons | ✅ | **Project-scoped:** project-specific memory lives in the working project's own `CLAUDE.md` (the plugin ships no project memory - it's installed across many projects); `docs/house-rules.md` holds only **general, cross-project** conventions. Subagent context isolation (CLAUDE.md §6). |
-| **LLM-as-judge** rubric for output quality | ✅ | Shipped: the `evals/` harness - 9 rubrics + 45 golden cases, a deterministic scorer (`scripts/eval_score.py`, unit-tested) plus an LLM-judge via `/run-evals`. Complements the reviewer + Definition-of-Done model. |
+| **LLM-as-judge** rubric for output quality | ✅ | Shipped: the `evals/` harness - 9 rubrics + 52 golden cases, a deterministic scorer (`scripts/eval_score.py`, unit-tested) plus an LLM-judge via `/run-evals`. Complements the reviewer + Definition-of-Done model. |
 | Subagent **self-assessment** (plan → evaluate → refine) | 🟡 | A team-wide *convention* (CLAUDE.md §6: agents self-verify and flag gaps), but a single line - not a structured plan→evaluate→refine loop in each prompt. We lean on **independent** verification (reviewer chains, `model-validator`) instead - arguably stronger, but a different lesson. |
 | **Production tracing** / end-state checkpoints | 🟡 | Interactive model: PM 🎩 attribution + a short status log + user gates, rather than autonomous tracing (which matters most for long-running headless agents). |
 | **Dozens-hundreds** of agents → orchestrate via a **script/Workflow** | 🟡 | Not at that scale - right-sizing keeps us at 2-5 agents per engagement. But the *mechanism* is adopted for a different reason: independent review-pass fan-outs default to the Workflow tool's deterministic `parallel()` (`parallel_dispatch_via_workflow`, `.claude/skills/.shared/workflow-dispatch.md`) because three live-tested prompt-only fixes could not make batched Task dispatch stick (0.33.47-0.33.49). |
@@ -223,9 +240,16 @@ keeping the cacheable prefix stable so every session and every subagent re-uses 
   subagents use a **5-minute** cache TTL, so a warm chain re-uses far more than a stop-start one.
 
 **Caveats (upstream, not ours):**
-- Each **subagent builds its own cache from scratch** (5-min TTL even on a subscription; the 1-hour
-  TTL is for the main conversation only) - so the first call of each specialist is a cache-cold read.
-- The **Claude Agent SDK currently disables prompt caching for subagents** ([claude-code#29966](https://github.com/anthropics/claude-code/issues/29966), open) - so a **headless/SDK-driven** fan-out sees little subagent cache benefit until it's fixed. Interactive Claude Code runs are unaffected. Cost estimates for headless multi-agent runs should therefore **not** assume subagent caching.
+- Each **subagent builds its own cache from scratch** - the first call of each specialist is a
+  cache-cold read regardless of how warm the orchestrator's context is.
+- **SDK subagent caching WORKS as of 2026-08-18 - measured, not assumed.** This section
+  previously claimed the Agent SDK disables prompt caching for subagents
+  ([claude-code#29966](https://github.com/anthropics/claude-code/issues/29966)); our own
+  eval telemetry now refutes that for the current SDK: across two headless SDK-driven runs
+  (2026-08-18, `evals/runs/20260818T*`), **125 of 155 subagent assistant messages carried
+  non-zero `cache_read_input_tokens`**. Cost estimates for headless fan-outs may assume
+  subagent caching again; the per-run attribution files (`usage-series.jsonl`,
+  Track D) are the place to re-verify if SDK behaviour shifts.
 
 ## 8. References (Anthropic agent guidance)
 

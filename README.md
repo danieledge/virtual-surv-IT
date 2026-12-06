@@ -3,49 +3,38 @@
 # Virtual Surv-IT
 
 ![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-green)
-![Version 0.34.0](https://img.shields.io/badge/version-0.34.0-blue)
-![Tests 1400+ passing](https://img.shields.io/badge/tests-1400%2B%20passing-brightgreen)
+![Version 0.39.0](https://img.shields.io/badge/version-0.39.0-blue)
+![Tests 3200+ passing](https://img.shields.io/badge/tests-3200%2B%20passing-brightgreen)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-8A2BE2)
 ![Status: proof of concept](https://img.shields.io/badge/status-proof%20of%20concept-orange)
 [![Quick start: one-page PDF](https://img.shields.io/badge/Quick%20start-one--page%20PDF-important)](docs/quick-start.pdf)
 
-> 🚧 **You're viewing `main`, the stable line - during this fast-moving proof-of-concept phase it
-> can lag noticeably behind `dev`.** Promoting `dev` to `main` is eval-gated (`CONTRIBUTING.md`):
-> it costs real API tokens to run, so it happens once there's enough accumulated work to justify
-> it, not on every commit. **For the latest features, fixes and docs, use the [`dev`
-> branch](https://github.com/danieledge/virtual-surv-IT/tree/dev) instead.**
+<details><summary><b>What changed recently</b> (0.39.0 highlights; full history in the changelog)</summary>
 
 <table>
 <tr><td>
 
-🏷️ **Current version: 0.33.53** (2026-08-08) · 📖 [Release overview](docs/releases/0.33.md) · 📜 [Full changelog](CHANGELOG.md)
+🏷️ **Current version: 0.39.0** (2026-09-22) · 📖 [0.39.0 working notes](docs/releases/0.39.0.md) · 📜 [Full changelog](CHANGELOG.md)
 
-**Biggest features this cycle: `install_helper.py` rebuilt end-to-end.**
-- 🧭 **The menu reorganized and hardened.** A flat 10-option list became 6 top-level items plus
-  Diagnostics/Advanced submenus; every setting-writing item now states its scope ("this machine"
-  vs "per project"); invalid input no longer redraws the whole menu; `--demo` now covers the
-  entire session instead of one fixed preview.
-- 🔧 **Seven code-review analysers made individually configurable** (ruff, mypy, bandit, black,
-  sqlfluff, shfmt, gitleaks) - on/off/auto per project or machine-wide, with a live safety check
-  that catches a hanging or misconfigured tool *before* it's ever forced "on", the same failure
-  shape that made semgrep/pip-audit unsafe, caught at config time instead of mid-review.
-- 🩺 **A real diagnostic suite.** `--check-tools`/`--check-env`/`--selftest`: the comprehensive
-  check now runs a throwaway synthetic "review this code" engagement end to end - guard hooks,
-  real analyser *detection* (not just clean-output checking), the full engagement-state
-  lifecycle - and every diagnostic ends with a pass/fail summary, not a scrollback hunt.
-- 🖥️ **Run it from anywhere, and see this machine's defaults directly.** A `virt-surv` shell
-  alias (verified after writing, not just written) with folder-scoped `configure`/`archive`/
-  `list-engagements`; a one-click "use the recommended settings?" fast path; and a dedicated view/
-  edit for this machine's own defaults (docx, citations, review tools, Morgan's model), with real
-  project-overrides-machine precedence enforced everywhere it's read, not just at setup time.
+**0.39.0 in one paragraph.** Morgan can now send a short progress update mid-engagement, on
+request or its own judgement, with an optional fuller status report attached - neither one
+is the close-only summary email, and neither counts toward it. A new Stop-hook nudge flags a
+clean, fully-delivered engagement that never got formally closed, since the DoD gate itself
+only ever speaks about defects. Three render-only defects (a duplicate table of contents, a
+broken anchor link, a stale placeholder) are caught mechanically now instead of found by eye.
+A plugin-mode session can no longer `cd` into or write into the plugin's own installed copy.
+And a live report of a Confluence page crediting "Compliance" for work the compliance-reviewer
+agent did led to a new advisory check for that exact pattern.
 
-**Also in this cycle:** a "what Morgan cannot do" section stating the boundaries as plainly as
-the capabilities · the locked review-menu construction disambiguated from the intake gate's own
-batch · the engagement-flow poster's stale caption fixed and converted to PDF · three README
-redundancies trimmed.
+**Last release: 0.38.0** (2026-09-14). The guard changes from an independent audit landed and
+shipped under a new number, since that's what `claude plugin update` keys on. The plugin-mode
+open passed a live eval and its run became the first golden replay and the shipped sample
+engagement (`virt-surv try --replay`). CI went green on Linux and Windows for the first time
+in a while.
 
 </td></tr>
 </table>
+</details>
 
 **Virtual Surv-IT is a virtual engineering team for the software that catches financial crime and
 market abuse.** A project manager (Morgan) and **13 specialist AI agents** (plus three in-line SME
@@ -69,22 +58,31 @@ The team builds the tooling; a person signs off every step.
 > it can get things wrong. **Review everything it produces; never rely on it as a control or as
 > regulatory advice.**
 
+> 🚀 **In one minute.** Virtual Surv-IT is a Claude Code plugin: Morgan, a PM agent, and 13 specialist agents that build,
+> review and hand over surveillance tooling, every step independently checked by a different agent before it counts as done.
+> **Three commands:** `/engage` (the front door for any job), `/demo` (a narrated engagement on synthetic data), `/team` (meet the roster).
+> **Three guarantees:** the project's raw-data folder never reaches the model ([always-on guard](#-the-safety-hooks)); the code under
+> review never runs without a consent marker only a human can create; nothing is "done" until the mechanical Definition-of-Done gate says so.
+> **Install:** `git clone https://github.com/danieledge/virtual-surv-IT.git && cd virtual-surv-IT && python install_helper.py`, then enable
+> the plugin in each project that uses it (`/plugin`). Needs Python 3.9+ and, on Windows, Git Bash or WSL. Full steps: [Quick start](#-quick-start).
+> **See a finished engagement in one minute, no tokens:** `python scripts/try_engagement.py` (or `virt-surv try`) closes a synthetic review in a throwaway project and opens its evidence room.
+> **Or read a real one:** `virt-surv try --replay` (in a session, `/demo replay`) opens the shipped sample engagement, a real run the team did on synthetic data, frozen under [`examples/engagements/`](examples/README.md) with its START-HERE page, state, findings, summary email and evidence room.
+
 **New to AI agents?** Start with [`docs/OVERVIEW.md`](docs/OVERVIEW.md), a plain-English tour.
-**See it work:** the end-to-end [build demo](docs/demos/build-demo.md) on synthetic data
-(artifacts in [`docs/demos/build-artifacts/`](docs/demos/build-artifacts/)) ·
-[review](docs/demos/review-demo.md) · [data-safety](docs/demos/data-safety-demo.md) transcripts.
+**See it work:** the [review demo](docs/demos/review-demo.md) transcript, and a full-lifecycle
+[eval run](docs/demos/transcripts/eval-full-lifecycle-20260801.md) captured end to end.
 
 > ⏱️ **Try it in 60 seconds.** Type **`/demo`** - from the repo opened as a project, or
 > `/compliance-surveillance-team:demo` from a plugin install - and Morgan runs a real engagement
 > end-to-end on safe synthetic data, narrating every decision. The Review flavour is light on
 > tokens; a full guided Build delivery is a real 9-agent run and costs roughly **$4-8 in API
 > tokens** (the measured number in [Token usage](#-token-usage--optimisation)). No tokens to
-> spare? The same runs are captured as pre-recorded transcripts in
-> [`docs/demos/README.md`](docs/demos/README.md) - reading those is free.
+> spare? A review run is captured verbatim in
+> [`docs/demos/review-demo.md`](docs/demos/review-demo.md) - reading it is free.
 
 ---
 
-**📑 Jump to** - [🤔 Why](#-why-virtual-surv-it) · [✨ Features](#-features) · [🚀 Quick start](#-quick-start) · [👥 Meet the team](#-meet-the-team) · [🤖 Using them](#-using-them) · [📓 Worked example](#-worked-example) · [🧭 Core principles](#-core-principles) · [🔍 Tooling](#-code-review-tooling) · [🧪 Self-test](#-self-test-eval-harness) · [🪝 Safety hooks](#-the-safety-hooks) · [🔒 Real-data handling](#-handling-real-data) · [📁 Layout](#-layout) · [🗂️ Scripts](#-scripts-reference) · [🔧 Config](#-notes-on-the-config) · [💰 Token usage](#-token-usage--optimisation) · [🗺️ Roadmap](#-roadmap) · [📖 Docs](#-documentation) · [⚠️ Known issues](#known-issues) · [🤝 Contributing](#-contributing) · [📚 Built on](#-built-on--acknowledgements) · [📄 License](#-license)
+**📑 Jump to** - [🤔 Why](#-why-virtual-surv-it) · [✨ Features](#-features) · [🚀 Quick start](#-quick-start) · [👥 Meet the team](#-meet-the-team) · [🤖 Using them](#-using-them) · [📓 Worked example](#-worked-example) · [🧭 Core principles](#-core-principles) · [🔍 Tooling](#-code-review-tooling) · [🧪 Self-test](#-self-test-eval-harness) · [🪝 Safety hooks](#-the-safety-hooks) · [🔒 Real-data handling](#-handling-real-data) · [📁 Layout](#-layout) · [🗂️ Scripts](docs/scripts-reference.md) · [🔧 Config](docs/INTEGRATIONS.md) · [💰 Token usage](docs/token-usage.md) · [🗺️ Roadmap](docs/roadmap.md) · [📖 Docs](#-documentation) · [⚠️ Known issues](#known-issues) · [🤝 Contributing](#-contributing) · [📚 Built on](#-built-on--acknowledgements) · [📄 License](#-license)
 
 ---
 
@@ -194,69 +192,64 @@ What the team gives you today, each row tied to where the claim is enforced or d
 |---|---|---|
 | A real engineering team, right-sized | Morgan (PM) + 13 specialist subagents, with domain typology advice as three in-line knowledge packs ([`docs/sme/`](docs/sme/README.md), zero spawn cost); a typical task fires only 2-5 agents, and the PM states the intended count at the gate. | [`docs/agent-design.md`](docs/agent-design.md) · [Meet the team](#-meet-the-team) |
 | Independent review by construction | Advisors and reviewers hold no `Write`/`Edit` tools; QA and validation run as separate agents from the build. More than rules: pipelines/ETL, scripts, ML, reviews and docs all route to their own specialist. | Tool grants in [`.claude/agents/`](.claude/agents/), pinned by [`tests/test_docs_consistency.py`](tests/test_docs_consistency.py) · routing table in [`docs/team-operating-guide.md`](docs/team-operating-guide.md) |
-| Stateful, crash-safe engagement lifecycle | Per-engagement `artifacts/<slug>/` workspaces, a machine-readable state file (⏳ · ⛔ · 🔒 closing · ✅), a close that runs the mechanical gate and refuses on findings, and disk-first resume of state, intake answers and consent outcome. | ADR-008 · ADR-006 · [`docs/releases/0.33.md`](docs/releases/0.33.md) |
-| Safety guards: always-on data wall, session-scoped gates | Raw data under `data/raw/` blocked from the model in EVERY session; the execution gate and settings write-protection arm only in sessions that invoked the team (2026-08-17 - a dormant session is plain Claude Code), while the consent marker, hook files and git execution config stay write-protected everywhere. | [`docs/safety-model.md`](docs/safety-model.md) · the [data-safety demo](docs/demos/data-safety-demo.md) |
+| Stateful, crash-safe engagement lifecycle | Per-engagement `VSIT/engagements/<slug>/` workspaces, a machine-readable state file (⏳ · ⛔ · 🔒 closing · ✅), a close that runs the mechanical gate and refuses on findings, and disk-first resume of state, intake answers and consent outcome. | ADR-008 · ADR-006 · [`docs/releases/0.33.md`](docs/releases/0.33.md) |
+| Safety guards: always-on data wall, session-scoped gates | Raw data under `data/raw/` blocked from the model in EVERY session; the execution gate and settings write-protection arm only in sessions that invoked the team (2026-08-17 - a dormant session is plain Claude Code), while the consent marker, hook files and git execution config stay write-protected everywhere. A plugin-mode session is also kept out of the plugin's own installed tree - a `cd` there can't silently flip mode detection, and a write there is blocked outright. | [`docs/safety-model.md`](docs/safety-model.md) |
 | Document conversion front door | Excel/CSV/PDF/DOCX read via the vendored converter - no pip needed - with a JSON evidence report every run; a PreToolUse hook redirects binary-document reads to it. | [`docs/house-rules.md`](docs/house-rules.md) · [`scripts/convert_file.py`](scripts/convert_file.py) · [`scripts/document_input_redirect.py`](scripts/document_input_redirect.py) |
 | A real review subsystem | Context-routed lenses, the standard analysers per language, schema-validated findings packs rendered to one canonical layout, and a build fingerprint tying the reviewed code to the shipped artifact. | [`docs/code-review-method.md`](docs/code-review-method.md) · [`docs/review/`](docs/review/) · the [review demo](docs/demos/review-demo.md) |
-| Independent QA + a mechanical DoD gate | A close only counts when `check_artifacts` passes - finding codes like `STALE-INDEX`, `FINAL-BEFORE-CLOSE`, `ROSTER-UNKNOWN` catch the failure modes that actually happened live. Iteration history stays visible append-only (journey strip, QA cycles). | [`docs/DEFINITION-OF-DONE.md`](docs/DEFINITION-OF-DONE.md) · [`scripts/check_artifacts.py`](scripts/check_artifacts.py) |
+| Independent QA + a mechanical DoD gate | A close only counts when `check_artifacts` passes - finding codes like `STALE-INDEX`, `FINAL-BEFORE-CLOSE`, `ROSTER-UNKNOWN`, `TOC-DUPLICATE-RENDER`, `ANCHOR-BROKEN` catch the failure modes that actually happened live. A one-time Stop-hook nudge also flags when a clean, fully-delivered engagement looks ready to close, since the gate itself only ever speaks about defects. Iteration history stays visible append-only (journey strip, QA cycles). | [`docs/DEFINITION-OF-DONE.md`](docs/DEFINITION-OF-DONE.md) · [`scripts/check_artifacts.py`](scripts/check_artifacts.py) |
 | Engagement memory | A per-project **codebase map**: bounded, PM-curated, SHA-anchored, hygiene-checked mechanically, advisory-only - repeat engagements start warm. | ADR-003 · ADR-007 |
 | Company extensions | Additive per-project standing instructions, close actions, an analyser registry and named integrations - never a safety waiver, and eval-tested. | ADR-009 · [`docs/EXTENDING.md`](docs/EXTENDING.md) |
-| Self-tested quality | 9 rubrics + 45 golden cases with a deterministic scorer in CI, and a mechanical dev→main release gate that fails a promotion with no eval baseline. | [`evals/README.md`](evals/README.md) · [`scripts/release_gate.py`](scripts/release_gate.py) · [Self-test](#-self-test-eval-harness) |
+| Self-tested quality | 9 rubrics + 52 golden cases with a deterministic scorer in CI, and a mechanical dev→main release gate that fails a promotion with no eval baseline. | [`evals/README.md`](evals/README.md) · [`scripts/release_gate.py`](scripts/release_gate.py) · [Self-test](#-self-test-eval-harness) |
 | Cost visibility | Measured per-run token numbers, and a local observability page: engagement inventory, DoD gate result, map hygiene, consent highlight, measured token cost (`python -m scripts.dashboard`). | [Token usage](#-token-usage--optimisation) · [`scripts/dashboard.py`](scripts/dashboard.py) |
 | Console & UX discipline | Progress in the native task list (TodoWrite), every clarification via the question tool, a statusline showing dormant-vs-engaged, and a clean console with detail in artifacts. | [`docs/team-operating-guide.md`](docs/team-operating-guide.md) · [`scripts/statusline.sh`](scripts/statusline.sh) |
 | Explicit AI identity | Every roster name in an artifact is marked 🤖 + "Virtual Surveillance IT"; an agent never shares a sign-off line with a human - mechanically checked. | [FAQ](docs/FAQ.md) · `AGENT-UNMARKED` / `AGENT-HUMAN-COMBINED` in [`scripts/check_artifacts.py`](scripts/check_artifacts.py) |
 | Claude Code native, dormant by default | A plugin with per-project enablement; skills cost ~nothing until `/engage`; a guided installer walks the whole flow (`python install_helper.py`). | [Claude Code features](#-claude-code-features-this-team-is-built-on) · [Quick start](#-quick-start) |
-| Documentation generation | Every deliverable in `.md` + `.html`, plus a close-only summary email signed by Morgan. | [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md) · real output in [`docs/demos/build-artifacts/`](docs/demos/build-artifacts/) |
+| Documentation generation | Every deliverable in `.md` + `.html`, a close-only summary email signed by Morgan, and - mid-engagement - an optional interim update email (`/status-email`) with an optional fuller interim status report alongside it, on request or Morgan's own judgement. | [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md) · [`docs/templates/`](docs/templates/) |
 
 <sub>[↑ Back to top](#readme-top)</sub>
 
 ## 🚀 Quick start
 
+### Prerequisites
+
+- **Python 3.9 or newer on PATH** (`python`, `python3` or the `py` launcher). The safety guards run on it; a host with no
+  Python leaves them inert, so the installer's preflight checks for one.
+- **A POSIX `sh` for hooks.** Present on Linux and macOS; on Windows use **Git Bash** (ships with Git for Windows) or WSL.
+  Claude Code runs every hook command through `sh`.
+- **Claude Code** with plugin support, and **git**.
+- Optional: the review analysers the installer fetches; reviews run without them and say what they could not measure.
 <table>
 <tr><td>
 
-### 🗂️ [Open the one-page Quick-start reference →](docs/quick-start.pdf)
+### Three steps
 
-The whole mental model on a single sheet: how the orchestrator and its subagents fit together,
-the four steps to your first engagement, every command with when to reach for it, and the three
-always-on safety rules. **Renders directly on GitHub** (it's a PDF, opens in the file viewer, no
-extra click) - print it, or keep it open beside your first session.
-
-*Prefer the interactive HTML?* [Open it via htmlpreview](https://htmlpreview.github.io/?https://github.com/danieledge/virtual-surv-IT/blob/dev/docs/quick-start.html)
-(the [plain repo link](docs/quick-start.html) just shows source on GitHub; a local clone opens
-fine in any browser either way).
-
-</td></tr>
-</table>
-
-### 🔌 Install: run the helper, then enable it **per project**
-
-Install once with the helper, then **enable the team only in the projects that use it**, a
-deliberate token-economy step, not an oversight (the "why" is right below).
-
-**1. Get the repo and run the install helper** (from a terminal, not inside Claude Code):
+**1. Install** (from a terminal, not inside Claude Code):
 ```bash
 git clone https://github.com/danieledge/virtual-surv-IT.git
 cd virtual-surv-IT
 python install_helper.py
 ```
+The helper checks the prerequisites, picks a release channel, clones or safely updates, and runs
+the real `claude plugin marketplace add` / `claude plugin install compliance-surveillance-team@virtual-surv-it`
+commands. `--yes` for unattended defaults; `--no-downloads` (or `CST_NO_DOWNLOADS=1`) to fetch no
+analyser binaries at all.
 
-The helper walks the whole flow: preflight (git / claude CLI / network), a persisted
-release-channel pick (**`main`** is the **stable** line; bigger, in-progress changes land first
-on **`dev`** and are promoted to `main` at a release), clone or safe update (it refuses to
-reset a dirty tree), optional `pip install -r requirements-dev.txt`, then the real
-`claude plugin marketplace add` / `claude plugin install compliance-surveillance-team@virtual-surv-it`
-commands - and it closes by listing what stays manual (per-project enablement below, the
-restart; hooks ship pre-wired). Re-runnable; `install`/`update` auto-detect
-from `~/.config/virt-surv-it/installer.json`; `--yes` for non-interactive defaults.
-
-**2. Scope the enablement to the projects that need it.** If the install enabled the plugin at
-**user** scope (check `/plugin`, or `~/.claude/settings.json` → `enabledPlugins`), disable it
-there, and instead enable it **in each project where you want the team**: from that project run
-`/plugin` and enable it *for this project*, or add to that project's `.claude/settings.json`:
+**2. Enable it per project.** From the project you want the team in, run `/plugin` and enable
+**compliance-surveillance-team** *for this project*, or add to that project's `.claude/settings.json`:
 ```json
 { "enabledPlugins": { "compliance-surveillance-team@virtual-surv-it": true } }
 ```
+Not at user scope: every enabled plugin's agent roster loads into every session on the machine.
+
+**3. Start.** Restart Claude Code in that project and type `/compliance-surveillance-team:demo` for a
+narrated engagement on synthetic data, or `/compliance-surveillance-team:engage <what you need>`,
+then reply in plain English; Morgan stays in role for the session. Recommended launch:
+`virt-surv go` from the project folder (the helper's alias step sets it up).
+
+One-page reference: [`docs/quick-start.md`](docs/quick-start.md), also rendered as
+[HTML](docs/quick-start.html) and [PDF](docs/quick-start.pdf).
+
+<details><summary><b>Why per-project, not enabled everywhere</b></summary>
 
 > **Why per-project instead of "enabled everywhere"?** Claude Code loads every enabled plugin's
 > **agent descriptions into every session's context** so it can route work to them; there is no
@@ -268,6 +261,27 @@ there, and instead enable it **in each project where you want the team**: from t
 > projects that actually use it. (The 2026-07-01 setup audit measured the old always-on posture
 > at ~2.7k tokens per session per project, hence this step.)
 
+</details>
+
+<details><summary><b>What the helper does, step by step</b></summary>
+
+The helper walks the whole flow: preflight (git / claude CLI / network), a persisted
+release-channel pick (**`main`** is the **stable** line; bigger, in-progress changes land first
+on **`dev`** and are promoted to `main` at a release), clone or safe update (a dirty tree gets
+stashed and restored around the pull, never just refused), optional
+`pip install -r requirements-dev.txt`, then the real
+`claude plugin marketplace add` / `claude plugin install compliance-surveillance-team@virtual-surv-it`
+commands - and it closes by listing what stays manual (per-project enablement below, the
+restart; hooks ship pre-wired). Re-runnable; `install`/`update` auto-detect
+from `~/.config/virt-surv-it/installer.json`; `--yes` for non-interactive defaults. If stashing
+itself fails (a stale git lock, a permissions issue) or you just want a clean match to origin,
+`--force-overwrite` discards local changes and resets hard instead - destructive, so it is
+never on by default and never implied by `--yes`.
+
+</details>
+
+<details><summary><b>Fewer permission prompts (optional)</b></summary>
+
 **Fewer permission prompts (optional).** Without pre-approval, every analyser run and
 helper-script call prompts you, and each "don't ask again" saves the *literal command string*
 as a rule (on Windows that accumulates mixed-path, mixed-quote rules the validator then flags
@@ -276,6 +290,10 @@ for you: `python install_helper.py --permissions <project-dir>` - opt-in, add-on
 backs up the settings file first. (`/permissions` shows every rule and which file it came
 from. Permission rules are Claude Code's prompting layer; the team's execution *gate* is
 separate and stays human-consent-only.)
+
+</details>
+
+<details><summary><b>Fewer timeouts on slow networks or proxies (optional)</b></summary>
 
 **Fewer timeouts on slow networks/proxies (optional).** `python install_helper.py --env-tuning
 <project-dir>` upserts a curated set of Claude Code env vars into the project's
@@ -289,6 +307,10 @@ already wins over the shell on Linux and PowerShell alike), backs up the setting
 any other env var already there, or set with a different value than recommended, is corrected
 in place, and everything unrelated is left untouched.
 
+</details>
+
+<details><summary><b>Verify it works: the self-test (optional)</b></summary>
+
 **Verify it actually works (optional).** `python install_helper.py --selftest` runs a throwaway
 synthetic "review this code" engagement - real guard hooks, an analyser proven to *detect* a
 planted issue (not just stay quiet on clean input), and the full engagement-state lifecycle
@@ -298,6 +320,10 @@ no LLM/Claude Code invocation, no network. On any failure it writes one debug bu
 attached whole instead of a screenshot. Also reachable via Diagnostics → "Self-test" in the
 interactive menu, and folded into `--check-env`'s own comprehensive report - both end with a
 compact pass/fail summary.
+
+</details>
+
+<details><summary><b>Launch with virt-surv go, from anywhere (recommended)</b></summary>
 
 **Run it from anywhere - and launch with `virt-surv go` (recommended).** `python
 install_helper.py setup-alias` offers to add a `virt-surv` alias/function to whichever shell
@@ -309,13 +335,20 @@ shows the project's effective team settings in one table, pre-warms the analyser
 caches so the first `/engage` opens with zero extra tool calls, lets you pick
 **resume-or-new** with arrow keys or hotkeys before Claude Code even starts (the choice
 arrives pre-seeded as the first prompt - no model round-trip spent deciding), and gives
-inline access to a settings editor (`c`) and engagement archiving (`a`). The other
-subcommands cover setup and upkeep: `virt-surv configure` (enable + permissions + preferences
+inline access to a settings editor (`c`) and engagement archiving (`a`). **`virt-surv engage`
+is the same launch command** (2026-08-19: it used to mean project setup, which read as the
+opposite of `/engage` in a session). The other subcommands cover setup and upkeep:
+`virt-surv configure` (on a project that isn't set up yet: enable + permissions + preferences
 + Morgan's model + an analyser-availability cache refresh, one guided pass, asks before each
-choice), `virt-surv engage` / `virt-surv onboard` (identical - the same pass with every
-recommended default applied automatically, zero prompts), and `virt-surv archive` /
+choice - on an already-configured project it opens the same settings editor `go`'s `c` shows),
+`virt-surv onboard` (that same setup pass with every recommended default applied
+automatically, zero prompts), and `virt-surv archive` /
 `virt-surv list-engagements` (bridges to `scripts/engagement_state.py`, scoped to that
 folder) - no need to remember the clone's full path or hunt through the menu.
+
+</details>
+
+<details><summary><b>Invoking the commands, run modes and the data guard</b></summary>
 
 **3. Restart Claude Code and launch. The recommended way is `virt-surv go`** (set up the
 alias in the optional step above) - from your project folder it shows the team settings,
@@ -365,6 +398,8 @@ project. Then just **talk to the PM**. Describe whatever you've got:
 
 > Don't have Claude Code yet? Install it from <https://claude.com/claude-code>.
 
+</details>
+
 <details>
 <summary>⌨️ <b>Manual commands</b> (if you cannot run the helper)</summary>
 
@@ -407,112 +442,15 @@ install path for users - that's the helper above.
 
 </details>
 
-<sub>[↑ Back to top](#readme-top)</sub>
-
 ## 👥 Meet the team
 
-![The compliance-surveillance engineering team - a group portrait of the 17 named characters as of v0.33, each labelled with name and role](docs/assets/team-portrait.png)
-
-*The team as portrayed at v0.33 - all seventeen. Since 2026-08-17 the three SME advisors
-(Hassan, Camila and Cleo, back row) are retired: their expertise ships as the
-[`docs/sme/`](docs/sme/README.md) knowledge packs, consulted in-line at zero spawn cost, and
-the live roster is Morgan + 13.*
-
-**Morgan** (PM & orchestrator) leads **13 agents**: twelve specialists and a tireless junior
-(Pip). Each has a day job, a name, strong opinions, and a Slack
-status that tells you more than their job title does. (Type `/meet-the-team` and Morgan does the
-introductions live.) **🧠 Advisors** hold no file-editing tools, your *independent* check, so they
-can critique all day but can't change the code (segregation of duties, basically). **🔧 Builders**
-write the stuff. Morgan engages only the ones a task needs, **not all of them every time**.
-
-```mermaid
-flowchart LR
-    You([You: a problem,<br/>a review, or a build]) --> PM[PM<br/>clarify + plan]
-    PM --> RA[business-analyst<br/>spec]
-    RA --> Build[right builder<br/>rule · pipeline · script · ML]
-    Build --> QA[qa-engineer<br/>independent tests]
-    QA --> Rev[review<br/>code · performance · compliance]
-    Rev --> Done([approved delivery ✅<br/>+ handover pack .md/.html])
-```
-
-*The shape of a full delivery: a typical task fires only **2-5** of the 13; complexity is opt-in
-("use the simplest thing that works").*
-
-> Routing by deliverable, not habit: a detection rule → `rules-developer`; an ETL pipeline or
-> a PowerShell transform → `platform-engineer`; a reconciliation/reporting job → `data-analyst`;
-> **threshold tuning → `tuning-analyst`**; **requirements/elicitation/reg-change → `business-analyst`**;
-> an ML model → `ml-engineer`. The PM picks; see CLAUDE.md §6.
-
-<details>
-<summary>👥 <b>The full roster</b>: day jobs, strong opinions and Slack statuses (or run <code>/meet-the-team</code>)</summary>
-
-**🎩 Morgan**: *Project Manager & orchestrator.* Translates regulator-speak into plain English,
-leads with "yes, here's how", and physically cannot let a piece of work end at "analysis". Will
-get it past the reviewers **and** the change board. · *Slack:* "happy to take that as an action."
-
-### 🔧 Builders: they engineer the surveillance technology
-
-- **Amara**: *Business Analyst.* Asks "but what does the regulation *actually require*?" until the
-  spec can't be misread. BABOK to her bones; allergic to ambiguity and to thresholds that turned up
-  without a rationale. · *Slack:* "requirement unclear → workshop booked (recurring)."
-- **Mateo**: *Detection Rules Developer.* Turns "catch the spoofers" into deterministic, tested
-  logic, second line of defence, in code form. A rule without a false-positive test is, to him,
-  just a rumour. · *Slack:* "no test, no merge. it's in the SDLC."
-- **Ana**: *Data Analyst.* Lives in the data and the false positives; trusts nothing until she's
-  seen the distribution. Will name your FP driver before you've finished writing the ticket. ·
-  *Slack:* "the data says otherwise."
-- **Theo**: *Tuning Analyst.* Can defend a threshold to a regulator with a straight face: ATL/BTL,
-  segmentation, the lot. Treats "let's just round it to 10k" as a personal insult. · *Slack:*
-  "show me the below-the-line sample."
-- **Mei**: *ML Engineer.* Reaches for ML only when plain rules genuinely aren't enough, and says
-  so out loud, because she knows Viktor's coming. Won't ship a model she can't explain to a
-  regulator. · *Slack:* "…do we actually need a model for this?"
-- **Kenji**: *Platform / Data Engineer.* Builds the plumbing nobody thanks him for until a feed
-  drops at quarter-end. Pipelines, ETL, retention, lineage, and a deep, personal grudge against
-  silent failures. · *Slack:* "have you tried the runbook?"
-- **Linh**: *QA Engineer.* Refuses to mark her own homework, independent by design. Finds the
-  edge case you were hoping nobody would raise in UAT. Residual risk: stated, not buried. ·
-  *Slack:* "reopening: it's a finding, not a nit."
-
-### 🧠 Advisors: they guide and sign off (read-only)
-
-- *(Retired 2026-08-17: **Hassan** the AML SME, **Camila** the trade-surveillance SME and
-  **Cleo** the comms-surveillance SME - their expertise now ships as the three
-  [`docs/sme/`](docs/sme/README.md) knowledge packs, read in-line by whoever needs them: same
-  substance, no spawn, and a leaner roster that routes better. Their Slack statuses are
-  preserved in the packs' git history.)*
-- **Viktor**: *Model Validator.* Independent of Mei *by design*, and entirely comfortable telling
-  her the model's wrong. Lives in **SR 11-7**; the friendly adversary every model needs. ·
-  *Slack:* "prove it. then prove it again. then document it."
-- **Ravi**: *Code Reviewer.* Reads seven languages (**Python, TypeScript/JS, Scala, Java,
-  PowerShell, Bash, SQL**) and the security flaws in all of them. Drives the real analysers
-  (ruff/mypy/bandit/SpotBugs/ShellCheck…), adds judgement on top, and, sorry, there's a
-  hard-coded secret on line 42. · *Slack:* "nit: naming (×40). also: CRITICAL, line 42."
-- **Thabo**: *Performance Reviewer.* Asks one question (*"will it survive month-end?"*) and
-  answers with evidence, not vibes. **Static by default** (won't run your code uninvited, §7). ·
-  *Slack:* "fine in dev. now do it at 10× and T+1."
-- **Layla**: *Compliance Reviewer.* The last gate before anything ships: auditability, the
-  alert→logic→obligation trail, secrets/PII, the Definition of Done. "Probably fine" does not pass
-  review. · *Slack:* "if it isn't documented, it didn't happen."
-- **Yuki**: *Data-Quality Reviewer.* Quietly obsessed with the one missing feed that means abuse
-  goes undetected: completeness, timeliness, **total coverage**. Knows a silent feed gap *is* the
-  control failure. · *Slack:* "no feed, no alert, no idea."
-
-### ⚙️ …and behind the scenes
-
-- **Pip**: *Review Coordinator.* Haiku-tier and proud of it. Preps every review: detects the
-  context, picks the lenses, scores findings and keeps the Found/Reported/Filtered tallies, so the
-  senior reviewers never burn opus on arithmetic. Will absolutely raise a ticket for it. ·
-  *Slack:* "review prepped & triaged ▓▓▓░░ (JIRA raised)"
-
-> Why read-only matters: an advisor that could quietly edit the thing it's reviewing isn't a
-> real independent check. The restriction is enforced by the tools each agent is granted: no
-> advisor holds `Write`/`Edit` (the reviewers add `Bash`
-> for static analysers and `git diff`, gated by the execution hook), not by convention.
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+Morgan (PM) and 13 specialists: Amara (business analyst), Mateo (rules developer), Ana (data analyst),
+Theo (tuning analyst), Mei (ML engineer), Kenji (platform engineer), Linh (QA), Viktor (model validator),
+Ravi (code reviewer), Thabo (performance reviewer), Layla (compliance reviewer), Yuki (data-quality reviewer)
+and Pip (review scorer). Builders write; reviewers advise and can only write their own findings pack.
+Domain typology advice comes from the three `docs/sme/` knowledge packs, read in-line. Who does what, why each
+agent has its model tier and tool grants, and the roster table with the portrait: [`docs/team.md`](docs/team.md);
+the canonical routing table: [`docs/team-operating-guide.md`](docs/team-operating-guide.md). Type `/team` to meet them.
 
 ## 🤖 Using them
 
@@ -540,8 +478,9 @@ the specialists.
   gate blocks those writes on both the Write/Edit and Bash channels.
 - **Cannot declare an engagement done.** The Definition-of-Done gate runs a mechanical checklist
   at close and refuses on any finding; "done" is what the tooling verifies, not what Morgan says.
-- **Cannot let an advisory agent touch code.** Reviewers, SMEs and the model validator hold no
-  Write/Edit tools by design; a finding routes back through Morgan to a builder.
+- **Cannot let an advisory agent touch code.** Reviewers cannot mutate the code under review:
+  the five pack-writing reviewers hold Write/Edit scoped (mechanically enforced) to each one's
+  own findings-pack file and nothing else; a fix routes back through Morgan to a builder.
 - **Cannot ship code without independent QA.** If execution consent is withheld, the close stays
   marked partial and says so; it is never silently upgraded to a pass.
 
@@ -552,40 +491,32 @@ it won't guess scope, jurisdiction, data or success criteria), packages everythi
 consolidated Delivery Report by default** (standalone documentary artifacts - BRD, FSD, ADRs,
 RTM, audit pack - on request), summarises everything in an Engagement Brief,
 **states how many agents it intends to use and why**, then oversees delivery and **hands back each
-deliverable in both `.md` and `.html`** in the engagement's own `artifacts/<slug>/` workspace
+deliverable in both `.md` and `.html`** in the engagement's own `VSIT/engagements/<slug>/` workspace
 (one folder per engagement, with a generated `START-HERE.md` index and a machine-readable state
 file). Focused commands for each entry point:
 
-> The canonical index of **all 26 skills** lives in
+> The canonical index of **all 33 skills** (14 front doors plus their engines) lives in
 > [`docs/team-operating-guide.md`](docs/team-operating-guide.md) §Command index; the table below
 > is a summary.
 
 | Command | Use it for | Pattern |
 |---|---|---|
-| `/engage` | anything, the front door | PM intake + dynamic routing |
-| `/engage-light` | small, non-regulated jobs: same safety gates, a fraction of the ceremony (refuses detection logic, upgrades to standard) | light profile of `/engage` |
+| `/engage` | anything, the front door; `--light` for small, non-regulated jobs (same safety gates, a fraction of the ceremony) | PM intake + dynamic routing |
 | `/demo` | watch a full engagement end-to-end on synthetic data | guided, narrated demo |
-| `/meet-the-team` | Morgan introduces the roster | canonical introductions |
-| `/prepare-data` | get safe data ready (synthetic or masked) before analysis | guided onboarding + validation (⚠️ the masking pipeline is a placeholder, see [FAQ](docs/FAQ.md)) |
-| `/write-brd` | idea → Business Requirements (BABOK + EARS) | prompt chaining |
-| `/brd-to-fsd` | BRD → Functional Spec (ISO 29148 + Gherkin) | prompt chaining |
-| `/deep-review` | detailed code review (bugs, security, architecture, impact) | sequential dimension lenses + scoring |
-| `/performance-review` | performance & scalability vs target data volumes | static analysis (profiling only under the §7 exec gate) |
-| `/audit-review` | existing code → robust & audit-ready? | evaluator-optimizer loop |
-| `/security-audit` | deep security audit (OWASP ASVS / CWE + threat model) | evaluator-optimizer loop, security-focused |
-| `/remediate` | legacy / poorly-built code → assess, fix, hand over | assess → prioritise → fix loop |
-| `/build-solution` | full requirements → end-to-end build | orchestrator-workers |
-| `/handover` | developer + QA test-evidence handover pack | independent QA + dev docs |
-| `/new-scenario` | a single detection scenario | spec → SME → build → review |
-| `/elicit-requirements` | scope/stakeholders unclear → structured elicitation | question-led discovery |
+| `/review` | every code review: `--depth quick\|deep\|audit`, `--focus security\|performance\|quantexa`, `--fix` for legacy code | lenses + scoring; evaluator-optimizer loop at audit depth |
+| `/build` | full requirements → end-to-end build; `--scenario` for a single detection scenario | orchestrator-workers; spec → SME pack → build → review |
+| `/requirements` | `--elicit`, `--brd`, `--fsd`, `--impact` (regulatory change) | question-led discovery, prompt chaining |
+| `/detection-health` | `--coverage`, `--tune`, `--validate` for what is already deployed | coverage map, ATL/BTL calibration, validation pack |
+| `/why-no-alert` | "why did this not alert?" / silent scenario / volume drop | detection-gap triage: fixed lineage walk |
 | `/analyse-data` | exploratory / FP analysis / reporting-MI on safe data | evidence-tagged analysis |
-| `/tune-thresholds` | calibrate one scenario's thresholds (ATL/BTL, segmentation) | dry-run + decision register |
-| `/assess-coverage` | are we monitoring everything? typology→scenario→feed map | coverage + feed-health gaps |
-| `/validate-tm-model` | periodic TM model validation (coverage/threshold/data/MI) | data work + independent verdict |
-| `/reg-change-impact` | a regulatory change → impacted scenarios/controls | change-impact assessment |
-| `/beta-assess-quantexa` | (beta, vendor-specific) a Quantexa TM estate vs BRD/TSD traceability assessment | platform KB + traceability |
+| `/prepare-data` | get safe data ready (synthetic or masked) before analysis | guided onboarding + validation (⚠️ the masking pipeline is a placeholder, see [FAQ](docs/FAQ.md)) |
+| `/handover` | developer + QA test-evidence handover pack | independent QA + dev docs |
+| `/map-codebase` | first-contact codebase map, refreshed on drift | deterministic skeleton + synthesis |
+| `/team` | `--meet` the roster, `--preferences`, `--dashboard` | quick utilities, no engagement opened |
 | `/run-evals` | score the live team against the golden cases | regression net (spends tokens) |
-| `/preferences` | view/change project-wide settings (docx export, regulatory citations) | quick utility, no engagement |
+
+The older command names (`/deep-review`, `/write-brd`, `/meet-the-team` and the rest) are the
+engines behind these front doors and still work for one release; the index names each pair.
 
 **Example requests** (the PM routes each to the right specialists, and only those):
 
@@ -605,7 +536,7 @@ menu and the traceability spine.
 
 You can also just describe a task in plain English (Claude matches on each agent's
 `description`), or enable experimental agent teams via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`
-for genuinely parallel workstreams.
+for parallel workstreams.
 
 <sub>[↑ Back to top](#readme-top)</sub>
 
@@ -619,34 +550,7 @@ company-unique instructions - four working recipes plus the first-class extensio
 
 ## 📓 Worked example
 
-A complete reference scenario ships with the repo so the conventions are concrete, the
-**bundled example** (the worked example, not the agents themselves):
-
-```
-rules/spoofing.py            # MAR spoofing detection (deterministic, explainable)
-scripts/gen_synthetic.py     # synthetic order-flow generator (§5 - no real data)
-tests/test_spoofing.py       # true-positive + false-positive cases (§4)
-docs/scenarios/spoofing.md   # audit trail: alert → logic → obligation
-```
-
-(The full repo structure is in [Layout](#-layout). New to the spoofing example?
-[`docs/OVERVIEW.md` §6](docs/OVERVIEW.md) explains it in plain English.)
-
-Quickstart:
-
-```bash
-pip install -r requirements-dev.txt
-pytest                                   # all tests green
-python -m scripts.gen_synthetic --kind spoofing --out data/synthetic/spoofing.jsonl
-pre-commit install                       # optional: enable local guardrails
-```
-
-Add a new detection with `/new-scenario <requirement>`, which chains
-business-analyst (consulting the `docs/sme/` pack) → rules-developer → code-reviewer →
-compliance-reviewer per the
-handbook.
-
-<sub>[↑ Back to top](#readme-top)</sub>
+A captured review engagement, start to close, with what Morgan said at each gate: [`docs/worked-example.md`](docs/worked-example.md) and the verbatim transcript in [`docs/demos/review-demo.md`](docs/demos/review-demo.md).
 
 ## 🧭 Core principles
 
@@ -657,7 +561,7 @@ a convention), that's stated rather than dressed up.
 | Principle | What it means | What enforces it |
 |---|---|---|
 | **Engineering first** | Assists the engineering *behind* surveillance, not compliance, legal or regulatory advice. | Scope statement + proof-of-concept framing; obligations are cited from a verified register, never interpreted as advice. |
-| **Dormant until invoked** | A normal session is standard Claude Code; the team wakes only on `/engage`, and costs ~nothing until then. | `disable-model-invocation` on all 26 skills; a lean always-on `CLAUDE.md`; per-project plugin enablement. |
+| **Dormant until invoked** | A normal session is standard Claude Code; the team wakes only on `/engage`, and costs ~nothing until then. | `disable-model-invocation` on all 33 skills; a lean always-on `CLAUDE.md`; per-project plugin enablement. |
 | **Right-sized, not all-hands** | Only the agents a task needs (typically 2-5, never all 13), the simplest thing that works. | The PM states the intended agent count at the gate (you can veto it); a golden eval case samples the behaviour. Prompt-enforced. |
 | **Independent review** | Reviewers, SMEs and the model validator recommend; builders fix. Advisors hold no edit tools; QA and validation run as separate agents from the build. | Advisory agents carry **no `Write`/`Edit` tools**; build/QA/validation separation is by routing distinct agents with isolated context (see `docs/agent-design.md`). |
 | **Humans hold the keys** | Execution consent and config are human-only; nothing touches a live system without sign-off. | The consent-write gate blocks the model from **writing or editing** the consent marker, `settings*.json` and the hook files; the `CST_ALLOW_*` overrides live in the launch environment the model can't reach. Bash-channel writes are lexically guarded, not sandboxed (a documented PoC limit, ADR-002). |
@@ -666,90 +570,18 @@ a convention), that's stated rather than dressed up.
 | **Evidence, not claims** | Findings carry 📊 measured / 🧠 inferred; pinpoint citations are retrieved, not recalled; every delivery traces requirement → code → test → obligation. | The RTM + `check_citations` (flags unregistered citations) + `check_artifacts` (the mechanical DoD gate) + the Definition of Done. |
 | **Remembers, safely** | Each working project gets one codebase map: bounded, SHA-anchored, 📊/🧠-tagged, PM-written only, **advisory context never enforcement**, and no PII/MNPI/secrets, ever. | ADR-003/ADR-007 + `check_artifacts` map hygiene - mechanical: size (excl. Deprecated), header fields, per-entry As-of/Anchor validation, anchor resolution + a staleness budget against HEAD, basis tags, secret patterns. The read-at-open / update-at-close discipline itself is prompt-enforced and eval-sampled, not mechanical. The guard hooks stay the only enforcement layer. |
 | **Show the journey** | Iteration history is evidence: failed review/QA passes stay visible append-only (journey strip, test cycles, clarification rounds), never smoothed into a clean narrative. | Two DoD gates ("a multi-pass engagement whose docs read first-pass-clean fails") + the templates' append-only structures. Prompt-enforced, eval-sampled. |
-| **Self-tested** | The team's own quality is regression-tested like code. | 1400+ unit tests in CI (incl. the guards driven via their real protocol) + the eval harness: 9 rubrics, 45 golden cases, contract-checked in CI, live-scored by `/run-evals`. |
+| **Self-tested** | The team's own quality is regression-tested like code. | 3,200+ unit tests in CI (incl. the guards driven via their real protocol) + the eval harness: 9 rubrics, 52 golden cases, contract-checked in CI, live-scored by `/run-evals`. |
 | **Modular** | Each specialist evolves, retiers or gets replaced independently. | Per-agent frontmatter (`model:`, `tools:`) + manifest validation in CI + the tier table kept in sync by convention. |
 
 <sub>[↑ Back to top](#readme-top)</sub>
 
 ## 🔍 Code-review tooling
 
-The `code-reviewer` agent drives standard analysers; it doesn't reinvent rules. None are required
-to *use* the team; they sharpen reviews. **Without them, reviews still run, but degrade to
-inference-only (🧠) instead of tool-backed measured (📊) findings** (the 🔬 tooling-coverage line
-says what couldn't run).
-
-<details>
-<summary>🔍 <b>Analyser install per language</b> (optional; sharpens <code>code-reviewer</code>)</summary>
-
-**Seven tools are officially supported and individually configurable** - each proven to run
-single-file, dependency-free and network-free (the same bar `semgrep`/`pip-audit` failed and were
-removed for):
-
-| Tool | Language / role | Install |
-|---|---|---|
-| `ruff`, `mypy`, `bandit`, `black` | Python lint/types/security/format | `pip install -r requirements-review.txt` |
-| `sqlfluff` | SQL lint | `pip install -r requirements-review.txt` |
-| `gitleaks` | secret scan (any language) | `apt`/`brew install gitleaks` |
-| `shfmt` | Bash format | `apt`/`brew install shfmt`, or `go install mvdan.cc/sh/v3/cmd/shfmt@latest` |
-
-Turn any of the seven `on`/`off` per project (`install_helper.py`'s "Project preferences" step,
-or `.claude/team-preferences.json`'s `review_tools` key directly), or set a default for every
-project on this machine (same step, "save as default" → `~/.config/virt-surv-it/installer.json`'s
-`default_review_tools`). `auto` (the default) means "use it if present, skip silently if not". A
-security team can disable all seven centrally with the env var `CST_NO_EXTERNAL_TOOLS=1`.
-`install_helper.py --check-tools` (or the interactive menu's Diagnostics → "Check analyser output
-cleanliness") live-tests each one against a throwaway synthetic file before you rely on it -
-catching a hanging/network-blocked tool the same way this caught semgrep/pip-audit.
-
-**The rest are best-effort, presence-only, not individually configurable:**
-
-| Language | Install | Caveat |
-|---|---|---|
-| TypeScript | `npm install -g eslint typescript` | needs `node_modules` populated, or skipped |
-| Java | `checkstyle`, `pmd` via `brew`/`apt` | standalone CLI only - **never** via Maven/Gradle or raw `java -jar` (both blocked as code execution) |
-| Scala | `scalafmt` via `coursier`/sbt | format-only; semantic `scalafix` rules need a prior compile, not driven |
-| PowerShell | `pwsh -c 'Install-Module PSScriptAnalyzer -Scope CurrentUser'` | effectively dead today - see note below |
-
-Not driven at all (removed 2026-08-04, alongside semgrep/pip-audit): Java's `error-prone` and
-`spotbugs`+`find-sec-bugs`, Scala's `scalac -Xlint` and `wartremover` - all need a full compiled
-build via `mvn`/`gradle`/`sbt`, which both reaches the network and is blocked by the
-code-execution guard. Java/Scala deep static analysis is 🧠 inferred-only until a network-free
-alternative exists.
-
-> **PowerShell note:** the execution gate treats any `pwsh` invocation as code execution, so
-> `Invoke-ScriptAnalyzer` only runs once a human has opened the CLAUDE.md §7 consent gate; the
-> settings allow-list entry for it was removed for exactly this reason. Before consent, PowerShell
-> review stays static (🧠).
-
-The agent runs whatever is present and enabled, and reports which analysers were unavailable or
-disabled; nothing is silently skipped.
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+Which analysers run per language, what is deliberately not used and why, and how findings are scored: [`docs/review/tooling.md`](docs/review/tooling.md) and [`docs/code-review-method.md`](docs/code-review-method.md).
 
 ## 🧪 Self-test (eval harness)
 
-The repo's **1400+ passing unit tests** (1,920 collected as of 0.33.49) check
-the *code*, and run in CI. The **eval harness** ([`evals/`](evals/)) checks the **quality of what the
-team produces**: its contract and scorer run in CI, but scoring the *live team* (catching a prompt
-change that silently weakens a review) is run manually via `/run-evals`, not on every commit, because
-it spends tokens. (This is the regression net Anthropic's multi-agent guidance recommends.)
-
-<details>
-<summary>🧪 <b>What's in the harness</b>: 9 rubrics · 45 golden cases · deterministic scorer</summary>
-
-- **9 rubrics** (code-review · coverage · spec/traceability · tuning · data-safety · process-discipline ·
-  process-discipline-light · prompt-injection · regulatory-citation) + **45 golden cases** with deliberately seeded issues
-  *and* false-positive traps (all synthetic), including prompt-injection and fabricated-citation traps.
-- **Deterministic scorer** ([`scripts/eval_score.py`](scripts/eval_score.py)): matches the team's
-  findings against each case's ground truth: recall, must-find criticals, FP-traps. **Unit-tested
-  (9 tests), runs free in CI** (no tokens).
-- **`/run-evals`** runs the live team per case, scores it, adds an **LLM-judge** for the qualitative
-  dimensions, and prints a scoreboard, flagging any regression. *(Spends tokens; run at milestones.)*
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+`python install_helper.py --selftest` runs a throwaway synthetic engagement with no model call and ends on the armed-guards line; the 3,200+ unit tests in CI drive the guards through their real protocol; `virt-surv try` shows the finished result. The live eval harness (52 golden cases, tripwires, a token-free replay in CI): [`evals/README.md`](evals/README.md).
 
 ## 🪝 The safety hooks
 
@@ -757,8 +589,12 @@ A *hook* is a small script Claude Code runs automatically **right before** it us
 can **allow** or **block** that action. This plugin ships three safety guards - the raw-data
 wall **always on**, the execution gate and the consent guard's settings tier **armed only in
 sessions that invoked the team** (2026-08-17; the marker/hook/git-exec-config protections in
-them stay always-on) - plus four engagement-scoped lifecycle hooks (see the Claude Code features table; they no-op in dormant sessions and fail open). The guards run even when the
-team is dormant). The newcomer-friendly version of the whole safety story is in
+them stay always-on) - plus a fourth always-on guard scoping the five reviewer agents' Write/Edit
+to their own findings-pack file, five engagement-scoped lifecycle hooks and three further
+cost/UX redirect hooks (see the Claude Code features table; the lifecycle hooks no-op in dormant
+sessions and fail open, and so do the redirects - detail on the redirects is in
+`docs/team-operating-guide.md`). The guards run even when the
+team is dormant. The newcomer-friendly version of the whole safety story is in
 [`docs/OVERVIEW.md` §5](docs/OVERVIEW.md); the per-channel confidence statement (exactly what
 each control does and does not guarantee) is [`docs/safety-model.md`](docs/safety-model.md);
 the operational detail is below.
@@ -796,7 +632,7 @@ identical.
 
 **How strong are they?** For the file tools (`Read`/`Grep`/`Glob`) the guard hook fires in both
 modes, and **when this repo is opened as a project** it is additionally backed by the OS-level
-`permissions.deny` list in `.claude/settings.json`, so it genuinely holds. **A plugin install into a
+`permissions.deny` list in `.claude/settings.json`, so it holds. **A plugin install into a
 foreign project ships the hook but not that deny list** (a plugin can carry hooks, not permissions),
 so the hook is then the sole file-tool control; installers who want the belt-and-braces backstop
 should copy the `Read`/`Grep`/`Glob` deny entries into their own project's `.claude/settings.json`
@@ -897,551 +733,60 @@ python -m scripts.validate_masking --in data/masked/x.jsonl   # scan YOUR masked
 
 ## 📁 Layout
 
-In one line: `.claude/agents/` (13 subagents) · `docs/sme/` (3 SME knowledge packs) · `.claude/skills/` (26 workflows) · `.claude/hooks/` + `settings.json` (safety guards) · `rules/` + `tests/` (the spoofing worked example) · `scripts/` (tooling) · `vendor/` (pip-less deps) · `config/` (masking schema, regulatory register) · `docs/` · `evals/` · `.claude-plugin/` (manifests).
-
-<details>
-<summary>📁 <b>One consolidated map of the repo</b></summary>
-
-```
-.claude-plugin/                 # plugin + marketplace manifests (installable via /plugin)
-CLAUDE.md                       # shared team handbook (example defaults - customise as needed)
-.claude/agents/                 # 13 subagents:
-   builders                       business-analyst · rules-developer · platform-engineer ·
-                                  data-analyst · tuning-analyst · ml-engineer · qa-engineer
-   advisors (read-only)           model-validator · code-reviewer · performance-reviewer ·
-                                  compliance-reviewer · data-quality-reviewer
-   (SME typology advice lives in docs/sme/ knowledge packs - in-line, no agent)
-   helper                         review-scorer (haiku - review prep, scoring, filter tallies)
-.claude/skills/                 # 26 workflows: /engage, /deep-review, /audit-review, /security-audit, /handover,
-                                #   /new-scenario, /tune-thresholds, … (see "Using them")
-.claude/hooks/ + settings.json  # data-safety (always-on) + session-scoped execution guards
-rules/ · tests/                 # the bundled example (spoofing) + its true/false-positive tests
-scripts/                        # masking (ingest), synthesise, render_html, eval_score,
-                                #   calibrate_spoofing, check_citations, validate_* helpers,
-                                #   convert_file (the file-conversion front door)
-vendor/                         # bundled pure-Python deps (no pip): convert_file's readers +
-                                #   rich/prompt_toolkit for the virt-surv go TUI; licences in
-                                #   THIRD-PARTY-LICENSES.md
-config/                         # masking schema + regulatory register + feed-schema example
-docs/                           # OVERVIEW · WAYS-OF-WORKING · agent-design · scope-and-stack ·
-                                #   scenarios/ · demos/ · templates/ · adr/
-evals/                          # team-quality eval harness: 9 rubrics + 45 golden cases
-.github/workflows/ci.yml        # tests + lint + manifest validation + gitleaks + no-raw-data check
-.pre-commit-config.yaml         # local secret / raw-data guardrails
-```
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+What lives where in this repository: [`docs/README.md`](docs/README.md), "Repository layout".
 
 ## 🗂️ Scripts reference
 
-Every shipped script, grouped by who runs it. **model, consent-free** = the team's own tooling,
-allow-listed in the execution guard and run as `python -m scripts.<name>`; **run by Claude Code**
-= hooks fired automatically around tool use; **human-only** = wiring/consent actions the model is
-blocked from performing (ADR-002); **maintainer** = supports releases of this repo, not
-engagements. Descriptions are taken from each script's own docstring.
-
-| Script | What it does | Who runs it |
-|---|---|---|
-| `scripts/convert_file.py` | The single front door for reading/converting source files: Excel/CSV/TSV/PDF/DOCX in, CSV/JSONL/Markdown out, lossless by default, JSON evidence report every run (deps vendored, no pip) | model, consent-free |
-| `scripts/render_html.py` | Renders a Markdown artifact to a styled, standalone HTML file (inline CSS, shareable as one file) | model, consent-free |
-| `scripts/render_findings.py` | Renders a validated findings pack to the canonical `REVIEW-<slug>.md`; owns the report layout so finding format cannot drift | model, consent-free |
-| `scripts/validate_findings.py` | Validates a review findings pack against `docs/review/findings-schema.json`; a missing field is a hard error | model, consent-free |
-| `scripts/ingest.py` | The sanctioned path for real data: schema-driven keyed masking, `data/raw/` → `data/masked/` | model, consent-free |
-| `scripts/gen_synthetic.py` | Synthetic order-flow generator for the spoofing example; deterministic per seed, no real records | model, consent-free |
-| `scripts/synthesise.py` | Learns the shape of masked order flow and emits fully synthetic sessions sharing no real rows, entities or timestamps | model, consent-free |
-| `scripts/validate_masking.py` | Proves a masking config is safe and useful (residual-PII, detection fidelity, k-anonymity); `--in` scans an actual masked file | model, consent-free |
-| `scripts/validate_manifest.py` | Asserts every agent/skill/hook declared in the plugin manifest exists on disk | model, consent-free |
-| `scripts/check_citations.py` | Grounds regulatory citations against the register (ADR-001): retrieve via `lookup()`, mechanically flag unregistered pinpoints | model, consent-free |
-| `scripts/check_artifacts.py` | The mechanical Definition-of-Done check over an engagement's artifacts - the gate CI can never see because `artifacts/` is git-ignored | model, consent-free |
-| `scripts/engagement_state.py` | Reads/writes the machine-readable engagement state (`engagement-state.json`, ADR-006); `START-HERE.md` is a rendered view of it | model, consent-free |
-| `scripts/eval_score.py` | Deterministic scorer for the eval harness: matches team findings against each golden case's ground truth | model, consent-free |
-| `scripts/calibrate_spoofing.py` | Measured FP/FN evidence for the spoofing rule on a labelled synthetic corpus (precision/recall per segment) | model, consent-free |
-| `scripts/extensions.py` | Parses and surfaces the company-extensions contract from a working project's `docs/team-extensions.md` (ADR-009) | model, consent-free |
-| `scripts/convert_sarif.py` | Converts SARIF analyser output to the team's findings-pack JSONL so company-tool findings keep 📊 measured status | model, consent-free |
-| `scripts/virt_team_launcher.py` | `virt-surv go`'s decision engine, run before Claude Code starts: settings table, resume-or-new menu (arrow keys/mouse via vendored prompt_toolkit, plain fallback), inline settings editor and archiving, cache pre-warm; stdout carries only the pre-seeded prompt | human, pre-session |
-| `scripts/repo_skeleton.py` | Deterministic, token-budgeted codebase skeleton (inventory, tiered symbols, PageRank importance) - the mechanical layer under `/map-codebase` and the sanctioned whole-repo inventory during engagements | model, consent-free |
-| `scripts/check-review-tools.sh` | Probes which analysers are installed (cached), so missing tools are skipped rather than re-invoked | model, consent-free |
-| `.claude/hooks/guard-raw-data.py` | Blocks Read/Grep/Glob/Bash tool calls that target `data/raw/` | run by Claude Code (always on) |
-| `.claude/hooks/guard-code-execution.py` | Blocks execution of the code under review unless a human has opened the consent gate | run by Claude Code (team-invoked sessions) |
-| `.claude/hooks/guard-consent-writes.py` | Blocks model writes of the consent marker, `settings*.json` and the hook files themselves | run by Claude Code (always on) |
-| `.claude/hooks/run-guard.sh` | The guard launcher: probes `python3` → `python` → `py` and fails closed on a crash | run by Claude Code (always on) |
-| `scripts/persona_anchor.py` | Per-turn persona + discipline re-anchor while an engagement is live; a no-op when dormant (ADR-005; staged copy in `scripts/staged_hooks/`) | run by Claude Code (engagement-scoped) |
-| `scripts/dod_stop_gate.py` | Warn-first Stop-hook DoD backstop: runs the mechanical check when a turn ends with an engagement still open (staged copy in `scripts/staged_hooks/`) | run by Claude Code (engagement-scoped) |
-| `scripts/document_input_redirect.py` | PreToolUse redirect: binary document reads route to the vendored converter instead of hand-parsing (staged copy in `scripts/staged_hooks/`) | run by Claude Code (engagement-scoped) |
-| `scripts/session_resume_brief.py` | SessionStart re-brief after compaction or `--resume`: state and decisions recovered from disk (ADR-011; staged copy in `scripts/staged_hooks/`) | run by Claude Code (engagement-scoped) |
-| `scripts/post_edit_lint.py` | PostToolUse lint on Python files written during a live engagement, so defects surface one edit later, not at the gate (staged copy in `scripts/staged_hooks/`) | run by Claude Code (engagement-scoped) |
-| `scripts/statusline.sh` | Statusline render: dormant-vs-engaged, active slug/status/phase, at zero context cost | run by Claude Code (statusline) |
-| `scripts/apply-project-anchor.sh` | Syncs the staged `dod_stop_gate` / `persona_anchor` copies into the live hooks | human-only |
-| `scripts/apply-document-redirect.sh` · `apply-post-edit-lint.sh` · `apply-session-brief.sh` · `apply-guard-exec-allow.sh` · `apply-statusline.sh` | Maintenance: re-wire a staged hook (or the optional statusline) into the tracked hook files after a hand-edit; the consent-write gate blocks the model from doing this. Shipped releases come pre-wired - end users never need these | human-only |
-| `scripts/install-git-hooks.sh` | Installs the opt-in AI-review git hooks (pre-commit / pre-push) | human-only |
-| `install_helper.py` (repo root) | Guided install/update of the plugin from a terminal: channel pick, clone/safe update, marketplace add, plugin install | human-only |
-| `scripts/eval_engage.py` | Headless live-`/engage` eval driver: runs a full engagement in a sandboxed repo copy and scores it | maintainer |
-| `scripts/release_gate.py` | The mechanical dev → main promotion gate: version/badge/CHANGELOG consistency + a current eval baseline | maintainer |
-| `scripts/dashboard.py` | Local observability page: engagement inventory, DoD gate, map hygiene, consent highlight, measured token cost - run `python -m scripts.dashboard` | maintainer |
-
-<sub>[↑ Back to top](#readme-top)</sub>
+Every script under `scripts/`, what it does and when the team runs it: [`docs/scripts-reference.md`](docs/scripts-reference.md).
 
 ## 🧰 Claude Code features this team is built on
 
-The team is a native Claude Code plugin, not a wrapper - these are the platform features it
-uses and how (audited 2026-07-29 against the current Claude Code docs):
-
-| Feature | How the team uses it |
-|---|---|
-| **Skills / slash commands** | All 26 workflows ship as skills, costing ~nothing until you type `/engage` (mechanism: [Token usage](#-token-usage--optimisation)). `argument-hint` on every command. |
-| **Subagents** | 13 agent definitions (`.claude/agents/`) with per-agent `model:` tiers (opus for highest-stakes judgement, sonnet for build/advisory, haiku for the scorer) and least-privilege `tools:` - advisory agents hold no Edit; four hold Write scoped to their own findings-pack file only, mechanically enforced by a hook. |
-| **Hooks** | Three always-on `PreToolUse` safety guards (raw-data wall, execution-consent gate, consent-write gate), plus engagement-scoped lifecycle hooks that no-op in dormant sessions: a warn-first `Stop` DoD backstop, a `UserPromptSubmit` persona re-anchor that survives compaction, a `PreToolUse` document-input redirect (binary documents route to the vendored converter), a `SessionStart` compact/resume brief (ADR-011) and a `PostToolUse` post-edit lint. Hook and settings edits are human-only (ADR-002); hook changes ship staged, are applied by the maintainer via the `apply-*.sh` scripts, and releases ship with everything already wired - end users apply nothing. |
-| **Plugin distribution** | `.claude-plugin/plugin.json` manifest (agents + skills), marketplace/git install, per-project enablement; every bundled script also resolves by `$PLUGIN_ROOT` path so the team works identically installed into a foreign project. |
-| **Permissions** | A curated `permissions.allow` block (fewer prompts on the team's own consent-free tooling) and `permissions.deny` as the hard floor under the raw-data wall. |
-| **CLAUDE.md layering** | A lean always-on core (dormancy, data safety, the execution gate) with the operating detail split into docs the team loads only when engaged - the context-budget discipline. |
-| **Agent SDK (headless)** | The eval harness (`scripts/eval_engage.py`) drives real headless `/engage` sessions in sandboxed repo copies - `can_use_tool` plays the consent gate, `setting_sources` loads the real project hooks - so the shipped safety net itself is what gets regression-tested. |
-
-Deliberately **not** used, with reasons: output styles (session-start-scoped, would break
-dormancy by construction - the per-turn anchor hook is the conditional equivalent); agent
-teams (experimental; the team coordinates through artifacts, not peer chatter, by design);
-checkpoints / rewind as a safety net (subagent edits are not restored - git is the backstop);
-exposing the scripts as an MCP server (a non-Claude-Code client would bypass the guard
-hooks entirely).
-
-<sub>[↑ Back to top](#readme-top)</sub>
-
-## 🔧 Notes on the config
-
-<details>
-<summary>🔧 <b>Tool permissions · memory scope · model tiering</b></summary>
-
-- Advisory agents are restricted to read-only tools (`Read, Grep, Glob`, sometimes `Bash`)
-  so they physically cannot alter detection logic.
-- Build agents have write access (`Read, Write, Edit, Bash, Grep, Glob`).
-- Memory is **project-scoped, not plugin-scoped** (the plugin is installed across many projects, so
-  it accrues no project memory): **project-specific** learnings (typologies, tuning decisions, FP
-  drivers) go to the **working project's own memory** (its `CLAUDE.md`); only **general,
-  cross-project** conventions live in the committed, plugin-shipped
-  [`docs/house-rules.md`](docs/house-rules.md). Advisory agents recommend; the PM commits.
-  (Claude Code subagents have no per-agent memory; a committed file is the real, auditable mechanism.)
-- Models: **4 opus** (the final/unchecked judgement + novel-design roles) · **8 sonnet** ·
-  **1 haiku**; the per-agent rationale and best-practice conformance live in
-  [`docs/agent-design.md`](docs/agent-design.md). Change the `model:` field freely.
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+Which Claude Code features the team is built on (plugin, subagents, skills, hooks, status line) and the notes on `.claude/settings.json`: [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) (bottom two sections).
 
 ## 💰 Token usage & optimisation
 
-Multi-agent setups cost tokens, so the team is built to be cost-conscious, the biggest lever being
-**right-sizing** (engaging only the agents a task needs, never all 13).
-
-In one line: one code review ~51k tokens (~$2, measured) · a lean engagement ~35-50k (estimate) · a full build-review-tuning delivery ~500k (~$4-8, measured); levers: right-sizing, model tiering (4 opus / 8 sonnet / 1 haiku), artifacts-as-blackboard, dormancy.
-
-<details>
-<summary>💰 <b>Measured per-run numbers + the optimisations in place</b></summary>
-
-Rows marked **measured** come from a real run (the Agent tool reports actual usage; ~4 chars/token,
-so ±15%); the rest are estimates with no run behind them yet:
-
-| What | Tokens | ~API cost | When it's paid |
-|---|---|---|---|
-| One `code-reviewer` review (opus; **measured** in the build demo) | **~51k** | **~$2** | per review agent |
-| A lean engagement (intake + scorer + reviewer + synthesis), *estimate* | ~35-50k | ~$0.50-1.00 | per engagement |
-| A **full build → 3 reviews → tuning → performance** delivery (9 agent runs, **measured**) | **~500k** | **~$4-8** | the heavy end, a complete reviewed+calibrated deliverable (see the [build demo](docs/demos/build-artifacts/delivery-report.md) §6) |
-| A full fan-out (right-sizing off), *estimate* | ~500k+ | ~$5-10 | rarely, reserved for broad work |
-
-> 💵 **Cost basis (rough, ±2×; prices refreshed 2026-08-17).** At current list prices: **Opus 5
-> $5/$25, Sonnet 5 $3/$15 (intro $2/$10 through 2026-08-31), Haiku 4.5 $1/$5** per million
-> input/output tokens - the Opus:Sonnet ratio is now only **1.67×**, not the ~5× of the Opus 4.1
-> era these notes were first written under, so the opus tier on the final-word reviewer roles is
-> cheap insurance rather than a big lever. The reported token counts are *totals* (no
-> input/output split), so these assume a ~50/50 mix; actual cost varies with the split, prices
-> change, and prompt-caching can cut it substantially. Treat as order-of-magnitude, not a quote.
->
-> ⏱️ **Caching decides the day's bill.** Cache reads are ~0.1× input price, but matching is
-> byte-exact on the prefix and the TTL is **5 minutes on API keys and Bedrock/Vertex** versus
-> **1 hour on subscription seats** - so a stop-start working pattern on the API/cloud path pays
-> cache-cold re-reads repeatedly, and the same engagement can cost 2-3× more cold than warm.
-> API-key users can set `ENABLE_PROMPT_CACHING_1H=1` (included in `install_helper.py
-> --env-tuning`'s curated set). Bank-grade deployments note: Bedrock/Vertex with zero-data-
-> retention keeps prompt caching but loses the Batch API's 50% discount, and Anthropic-side
-> analytics don't cover cloud usage - per-user cost visibility there needs OTEL or a gateway.
->
-> 🧾 **Perspective:** the build demo's [delivery report](docs/demos/build-artifacts/delivery-report.md) §6
-> puts it plainly: that full 9-run delivery (~$4-8 API) is the routine ~80% of a real engagement
-> done in minutes, standing in for human effort measured in days, not dollars. *So people spend
-> their day on the judgement that matters.*
-
-**Optimisations in place** (these are the levers that matter, per Anthropic's cost guidance):
-- **Right-sizing**: the headline lever: a narrow change fires 2-3 agents, not 16; the PM states the
-  agent count at the gate, so over-spawning is visible.
-- **Model tiering**: opus (1.67× sonnet at current prices) reserved for final-judgement/novel-design roles only, haiku
-  for the mechanical review bookkeeping (exact split and rationale: [Notes on the
-  config](#-notes-on-the-config)).
-- **Artifacts-as-blackboard**: agents return condensed results; big output goes to files, not back
-  through the orchestrator's context.
-- **Clean console**: detail to artifacts, not the chat.
-- **True dormancy (0.8.x, from the 2026-07-01 setup audit)**: a session that never types
-  `/engage` now pays almost nothing for the team:
-  - all 26 skills set `disable-model-invocation: true`, so their **descriptions don't load into
-    context at all** (they stay typeable as slash commands; `/engage` reads a routed workflow's
-    `SKILL.md` when chaining);
-  - `CLAUDE.md` slimmed again (from ~185 lines / ~3.1k tokens to roughly 125 / ~2k), with the roster, routing
-    table and standing rules moved to [`docs/team-operating-guide.md`](docs/team-operating-guide.md),
-    which `/engage` now **explicitly reads** (previously it was referenced but never wired in);
-  - the 16 agent descriptions trimmed to crisp routing lines;
-  - the plugin is no longer enabled at user scope, so other projects don't load the roster, and
-    this repo no longer **double-loads** everything as plugin + project config at once.
-  `CLAUDE.md` loads into *every* session and is inherited by *every* subagent, so these savings
-  multiply across a fan-out.
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+What an engagement costs, measured, and how the team keeps its context load down: [`docs/token-usage.md`](docs/token-usage.md).
 
 ## 🗺️ Roadmap
 
-Tracked enhancements, with the rationale for each. *(Done this cycle: **subagent self-assessment**,
-agents now self-verify against their brief and flag gaps before returning; standing rule in
-[`docs/team-operating-guide.md`](docs/team-operating-guide.md).)*
-
-<details>
-<summary>🗺️ <b>What's shipped and what's next</b></summary>
-
-**Quality & evaluation**
-- ✅ **Team-quality eval harness: SHIPPED (0.5.0)**. `evals/` has 9 rubrics + 45 golden cases
-  (seeded issues + false-positive traps) across review, coverage, spec/traceability, tuning and
-  data-safety. The deterministic scorer (`scripts/eval_score.py`) is unit-tested; `/run-evals`
-  runs the live team + an LLM-judge and prints a scoreboard. *Remaining:* grow the case set and
-  calibrate the judge against human scores over time.
-
-- ✅ **Multi-engagement workspaces: SHIPPED (0.31.0, ADR-008)**. Several engagements per project
-  at independent states: per-engagement `artifacts/<slug>/` workspaces, a derived root registry,
-  resume-or-new selection at the front door, and the stop-gate arming only on gated workspaces
-  (a ⛔ parked sibling stays silent). Hardened in 0.33.0 (fail-safe gates, the 🔒 closing window,
-  disk-first resume, the ADR-010 placement rule - see
-  [`docs/releases/0.33.md`](docs/releases/0.33.md)).
-- ✅ **Codebase map evolution: SHIPPED (0.33.28, ADR-007, Phase 1+2)**. Staleness detection
-  (strict anchor validation, per-entry As-of/SHA checks, a `MAP-STALE` budget against HEAD) plus
-  the generative layer: a deterministic `repo_skeleton` (inventory, tiered symbols, PageRank,
-  Mermaid, churn), `docs/codebase-map.d/` per-area detail files, the `/map-codebase` skill, and
-  content-fingerprint drift stamps (`MAP-DRIFT`/`MAP-DEAD-POINTER`). The first-contact-on-
-  large-codebase need the ADR parked this behind materialised; it's now gated by the
-  `map_skeleton` project/machine preference (off by default - zero behaviour change unless
-  opted in), pinned by the `process-first-contact-map` golden eval case. *Remaining:* Phase 3
-  (demand-driven blast-radius refresh automation, a human-facing rendered map browser) stays
-  deferred until a concrete need materialises.
-
-- **🚧 RTM as a graph, not a table** (`scripts/validate_rtm.py`). The validator checks each *cell*:
-  does this code path exist, does this row name an obligation. Every check is confined to one row.
-  But traceability defects are usually **connection** defects, a chain that breaks in the middle
-  while every individual cell resolves. Treating each item as a node and "traces to" as a directed
-  edge turns four things into queries a table cannot answer: **impact analysis** (all descendants of
-  a changed obligation, which `/reg-change-impact` currently reasons about by hand), **coverage as
-  reachability** (can every obligation reach a real test end to end, not just "does each row name
-  one"), **blast radius** (reverse traversal: which obligations does this changed file serve, useful
-  at review time), and **orphans** as uniform degree checks rather than three special cases.
-  *Why not yet:* absence of an RTM is deliberately not a finding, so most engagements have none, and
-  a graph over an empty matrix is worth nothing. Build it when the first populated real-project RTM
-  lands. *Cost:* row parsing and cell resolution already exist, so this is an adjacency structure
-  plus a traversal, stdlib only.
-
-**🚧 TODO: Automatic data-masking workflow** (detail in [`docs/internal/prepare-data-roadmap.md`](docs/internal/prepare-data-roadmap.md))
-
-> **The goal:** *"throw a dataset at it and it masks/anonymises it safely"*, so the team can take
-> real data **without the user having to self-attest** it's clean. **Until that ships, the interim
-> control is the startup data-safety disclaimer** (you confirm shared data is masked/synthetic/
-> anonymised; `data/raw/` stays hard-blocked). This workflow is what *replaces* that disclaimer.
-
-- **Local schema-inference profiler**: propose a masking schema from a local profile (no agent
-  reads raw data). *Why:* removes the biggest `/prepare-data` friction and the manual schema step.
-- **NER/Presidio redaction**: replace regex-only free-text masking. *Why:* makes **comms/chat**
-  data viable (regex misses names / obfuscated IDs).
-- **Format adapters** (CSV/Parquet/Excel/nested) + **real synthetic (SDV)**. *Why:* "throw any
-  structured file at it", safely; synthetic is the genuine trust-the-output path.
-- **Auto-validation gate**: run the masking/NER check over the output and **block on residual
-  PII**, so "auto-masked" is *proven* safe, not just attempted.
-
-**Evidence: move foundational → verified** (detail in [`docs/house-rules.md`](docs/house-rules.md))
-- **Comms-surveillance *practice*** (lexicon/NLP/voice/coverage methodology), **per-scenario
-  detection-tuning practice**, and the **DA/BA boundary**. *Why:* the *regulatory* citations are
-  verified; these *practice* details are industry-grounded, not primary-sourced; verify before
-  relying on them in a real engagement.
-
-**Worked example**
-- **Larger labelled synthetic calibration set** for the spoofing scenario (the shipped fixture is
-  12 events). *Why:* enables a *measured* `/tune-thresholds` demo (ATL/BTL, real FP reduction)
-  rather than an illustrative one. Plus the price-context (distance-from-touch) check noted in
-  [`docs/scenarios/spoofing.md`](docs/scenarios/spoofing.md).
-
-**Performance / startup** *(nice-to-have)*
-- ✅ **Trim routing metadata: SHIPPED (0.8.x)**. Skill descriptions no longer load at all
-  (`disable-model-invocation: true`); agent descriptions trimmed to crisp routing lines.
-- ✅ **Merge the Bash-matching PreToolUse guards into one interpreter call: SHIPPED (0.33.6)**.
-  The raw-data, code-execution and consent-write guards each launched via `run-guard.sh` (which
-  probes `python3`/`python`/`py`), so a single `Bash` call spawned the interpreter once per
-  matching guard. `scripts/bash_hook_dispatcher.py` now runs them in-process behind one launch,
-  first-block-wins, with a per-guard crash policy so a broken guard fails closed rather than
-  silently disabling the rest. Wired in both `hooks/hooks.json` and `.claude/settings.json`.
-
-</details>
-
-<sub>[↑ Back to top](#readme-top)</sub>
+Where this is going: [`docs/roadmap.md`](docs/roadmap.md).
 
 ## ❓ FAQ
 
-Measured vs inferred, the hallucination question, what the `artifacts/` folder is, who
+Measured vs inferred, the hallucination question, what the `VSIT/engagements/` folder is, who
 Morgan is, how execution consent works and more - all in **[docs/FAQ.md](docs/FAQ.md)**.
 
 <sub>[↑ Back to top](#readme-top)</sub>
 
 ## 📖 Documentation
 
-**Reading paths: the repo has 130+ doc files; start with the path that matches your goal:**
-
-- 🆕 **New here** → [`docs/quick-start.pdf`](docs/quick-start.pdf)
-  (one page, the whole mental model, renders directly on GitHub) → [`docs/OVERVIEW.md`](docs/OVERVIEW.md) (plain English, no prior knowledge) →
-  this README → [`docs/demos/README.md`](docs/demos/README.md) (real transcripts, nothing to
-  run) → type **`/demo`**.
-- 🔧 **Extending the team** (agents/skills/menus) → [`docs/agent-design.md`](docs/agent-design.md)
-  (design rationale + conformance matrix) → [`docs/team-operating-guide.md`](docs/team-operating-guide.md)
-  (standing rules, roster, routing, question-tool limits) → [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md)
-  (frameworks + the canonical template catalogue).
-- 🕵️ **Auditing / assessing it** → [`docs/DEFINITION-OF-DONE.md`](docs/DEFINITION-OF-DONE.md) →
-  [`docs/code-review-method.md`](docs/code-review-method.md) → the internal ADRs (citation
-  grounding ADR-001; safety-hook threat model ADR-002; engagement memory ADR-003) →
-  [`evals/README.md`](evals/README.md).
-- 📊 **Data & tuning** → [Handling real data](#-handling-real-data) (above) →
-  [`docs/internal/prepare-data-roadmap.md`](docs/internal/prepare-data-roadmap.md) →
-  [`docs/scenarios/spoofing.md`](docs/scenarios/spoofing.md) (the worked example, incl. calibration).
-
-| Guide | What it covers |
-|---|---|
-| [`docs/quick-start.pdf`](docs/quick-start.pdf) | **One-page quick-start reference** - the mental model, the four steps to a first engagement, and every command with when to use it (renders directly on GitHub; the [interactive HTML](https://htmlpreview.github.io/?https://github.com/danieledge/virtual-surv-IT/blob/dev/docs/quick-start.html) is also available) |
-| [`docs/OVERVIEW.md`](docs/OVERVIEW.md) | Plain-English tour, start here if you're new to agents/LLMs |
-| [`docs/FAQ.md`](docs/FAQ.md) | The questions a newcomer actually asks: evidence tags, hallucination, consent, the artifacts folder, Morgan |
-| [`docs/demos/README.md`](docs/demos/README.md) | Real captured demo transcripts (build, review, data-safety) - see the team work without running anything |
-| [`docs/EXTENDING.md`](docs/EXTENDING.md) | Extending the team for your organisation: recipes + the extensions contract, analyser registry, tool allowlist |
-| [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) | First-class Jira and (experimental) PR-comment presence via your own MCP servers - **off by default**, project-scoped, one clear place to configure |
-| [`docs/team-operating-guide.md`](docs/team-operating-guide.md) | Standing rules, roster + routing table, question construction (read on-engage) |
-| [`docs/team-operating-guide-orchestration.md`](docs/team-operating-guide-orchestration.md) | Delegation/dispatch discipline - right-sizing, concurrent dispatch, review-splitting (read on first delegation, not at open) |
-| [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md) | Frameworks, the canonical template catalogue, the traceability spine |
-| [`docs/agent-design.md`](docs/agent-design.md) | Per-agent rationale + the Anthropic best-practice conformance matrix |
-| [`docs/DEFINITION-OF-DONE.md`](docs/DEFINITION-OF-DONE.md) | The evidenced gate every delivery must pass before handover |
-| [`docs/scope-and-stack.md`](docs/scope-and-stack.md) | The (example) regulatory scope and tech stack, customise to yours |
-| [`docs/code-review-method.md`](docs/code-review-method.md) | How reviews score, filter and stay transparent |
-| [`docs/house-rules.md`](docs/house-rules.md) | General, cross-project engineering & review conventions |
-| [`docs/internal/engagement-flow-poster-flowchart.pdf`](docs/internal/engagement-flow-poster-flowchart.pdf) | **Under the hood: an engagement lifecycle** - the full workflow as a navigable flowchart poster (phases 0-5, guards, shared memory), kept in sync with the current version at each release (currently v0.33.6); renders directly on GitHub. The [interactive HTML](https://htmlpreview.github.io/?https://github.com/danieledge/virtual-surv-IT/blob/dev/docs/internal/engagement-flow-poster-flowchart.html) is also available (the [plain repo link](docs/internal/engagement-flow-poster-flowchart.html) just shows source on GitHub); see [`docs/internal/engagement-flow-diagram.md`](docs/internal/engagement-flow-diagram.md) for the Mermaid version GitHub renders inline; the normative lifecycle spec (maintainer doc) is [`docs/internal/engagement-flow-spec.md`](docs/internal/engagement-flow-spec.md) |
-| `docs/adr/` (internal) | Architecture decision records ADR-001 to ADR-011: citation grounding, safety-hook threat model, engagement memory, machine-readable state, multi-engagement workspaces, company extensions, the one placement rule, the session-resume brief. **Internal maintainer documents, deliberately not published in this repo** - the docs that cite an ADR carry the decision's substance themselves. |
-| [`docs/releases/0.33.md`](docs/releases/0.33.md) | The 0.33.x release overview - the whole cycle (workflow robustness + platform capability adoption) on one page |
-| [`CHANGELOG.md`](CHANGELOG.md) | Full release history |
-
-<sub>[↑ Back to top](#readme-top)</sub>
-
-<a id="known-issues"></a>
+Every document under `docs/`, by purpose: [`docs/README.md`](docs/README.md).
 
 ## ⚠️ Known issues
 
-**Security residual: the Bash channel is not sandboxed (partly patched, residual stands).** The
-guards robustly cover the file-read and Write/Edit tool channels, but on the **Bash** channel they
-are lexical checks with no OS `permissions.deny` backstop. So a determined or prompt-injected model
-could, via a shell command, disarm the guards (delete or overwrite a guard file) or obfuscate a path
-to read raw data or self-grant execution consent. This is documented as accepted residual in
-ADR-002.
+The user-facing limitations, in one screen. The dated narrative behind each, with what was tried
+and what is still open, moved to `docs/internal/incident-log.md` on 2026-09-14 (framework review,
+step 1.5); ADR-002 carries the security residual in full.
 
-- **Shipped:** the execution guard **does** segment-split the command line (`;`, `&&`, `||`, `|`,
-  newline, backtick, `$(`) and evaluates each segment on its own, so an allow-listed fragment can no
-  longer wave a blocked command through the rest of the line; the team allow-list is anchored to
-  segment start (ADR-002 recs 1 and 2).
-- **Still outstanding:** the `.claude/hooks/**` and `Bash(...)` entries in `permissions.deny`. That
-  is the part that would make any of this an actual boundary, and it does not exist. Segment-split
-  hardens a *lexical* check; it does not turn one into enforcement.
-
-So the position is unchanged in substance: on Bash the guards are a real control for a cooperative
-agent, not a boundary against an adversarial one, and string-matching arbitrary shell can always be
-defeated (env indirection, `eval`, `base64 | sh`, heredocs). The standing mitigation is to keep real
-data off the machine (the §5 posture). Tracked, not a surprise.
-
-**Fixes for a further pair of escape paths are staged, waiting on a human apply step (not yet
-live).** Hook and guard
-files are model-blocked by design, so a fix the team writes sits staged until the user installs it.
-Both were found by an audit on 2026-08-01 and are **pending**, not done:
-
-- **`.git/config` / `core.hooksPath` was an unguarded consent-equivalent execution path.** Setting
-  `core.hooksPath`, or an external diff/merge driver, hands the next plain `git commit` / `git diff`
-  arbitrary execution with no consent marker written and no gate consulted. The improved
-  consent-write guard is staged at `scripts/staged_hooks/guard-consent-writes.py` with a regression
-  net (`tests/test_guard_git_config.py`, which **fails until applied**, by design). It goes live
-  only when the user runs `bash scripts/apply-guard-git-config.sh`.
-- **Raw-data guard coverage gaps are being addressed, also staged.** `WebFetch` resolves `file://`
-  URLs against the local filesystem but sat outside the guard's fixed tool set (ADR-002 rec 22 rated
-  that gap architectural rather than live: with `WebFetch` present, it was live), and a `Grep` rooted
-  at a parent directory or with no path at all descends into `data/raw/` while naming a path that
-  does not resolve under it (recs 7 and 15). The staged guard is
-  `scripts/staged_hooks/guard-raw-data.py` with `tests/test_guard_raw_coverage.py`; it goes live only
-  when the user runs `bash scripts/apply-guard-raw-coverage.sh`.
-
-**First `/engage` of a session can take ~2-3 minutes before the first Morgan message (under
-investigation).** Tester feedback: the **initial** engagement is slow to produce the opening banner;
-later turns are fast. The path is already optimised to a **single** step-0 probe (no probe-per-turn),
-and the tooling probe is cached after first use (`.claude/.tool-availability`, 7-day TTL) - so this
-is a **cold-start** cost that hits once per session: the prompt cache is cold (`docs/agent-design.md`
-§7), the tool probe isn't cached yet, and turn 0 loads a large payload (the ~490-line operating guide
-+ codebase-map + CHANGELOG) into the orchestrator before it emits a word. **Not yet confirmed**
-is the split between (a) model inference over that cold, large turn-1 context - the likely dominant
-cost, since the probe script itself is only `command -v` checks - and (b) I/O, notably the
-plugin-mode `find` over `~/.claude/plugins/cache` / `marketplaces` (no `-maxdepth`) used to resolve
-the plugin root when the operating guide isn't in the working dir. **How to pin it:** run the step-0
-Bash block alone under `time` - under ~5s implicates model latency; slower implicates the `find`/I/O.
-**Partially applied:** the codebase-map read is already just-in-time since 0.18 - the probe
-loads only the map header + §3 history slice, never the bulky §2 body. **Still candidates
-(not yet applied):** defer the CHANGELOG read out of turn 0, and bound the
-plugin-resolution `find` with `-maxdepth`. Tracked; needs the `time` measurement first so a fix
-targets the real bottleneck rather than guessing.
-
-**A heavy engagement can hit context compaction during *setup* - before it's fully stood up - and
-leave state behind (under investigation).** Tester report: a code review **compacted ~9 minutes in -
-right after the engagement brief was written, but before START-HERE was advanced to reflect it** (so
-the index was left behind the true state at the moment compaction erased the working context). Two
-things compound here:
-- **Compaction fires too early** because the *orchestrator's* context fills with **instruction/doc
-  front-load**, not the code. Investigated (2026-07-24): the code reading **is** correctly delegated
-  - `deep-review` drives `code-reviewer` for the analysis and `review-scorer` for context detection,
-  and Morgan only does a challenge pass on the *findings* - so "the main loop reads the code" is
-  **largely refuted** as the cause. The real driver is the setup corpus loaded into the single
-  orchestrator context **before the work starts**: the ~490-line operating guide + the working
-  project's codebase-map (~250) + CHANGELOG + tool report (all dumped by the one step-0 probe), plus
-  the **chained skill files** a code review stacks (`engage` → `audit-review` → `deep-review`), plus
-  `CLAUDE.md` and the 16 agent descriptions. Same root as the cold-start issue above; a code review
-  is the worst case because it chains three skills into one context.
-- **State can lag the work when compaction interrupts.** The lifecycle discipline expects START-HERE
-  to gain a row *"the moment each artifact is written"*, but the brief-write and the index-update are
-  separate steps, so a compaction in between leaves the index behind reality - which, combined with
-  the persona/discipline decay above, is the exact "stalled engagement, gate never fires" failure the
-  discipline exists to stop.
-- **Candidate mitigations (partially applied):** (a) **trim the turn-0 payload** - the
-  codebase-map half landed in 0.18 (the probe loads only the header + §3 slice; §2 is read
-  just-in-time), deferring the CHANGELOG remains a candidate,
-  the same lever as the cold-start issue above; (b) make the brief-write
-  and START-HERE update **index-first / atomic** so the index reflects the brief even if compaction
-  interrupts; (c) **enforce condensed subagent returns** (`agent-design.md` §5 flags this as
-  aspirational, not enforced) so a verbose `code-reviewer` return can't balloon the orchestrator
-  later - a separate variant of the same failure class; (d) the DoD `Stop`-hook catches a
-  stale/missing index at turn-end, and since 0.33.0 fails safe: an engagement with **no readable
-  status** (a missing or unreadable START-HERE) is treated as still open rather than silently
-  passing, the hook reads the machine-readable state file first, and it also scans the derived
-  registry and the artifacts root - a backstop, not full cover. Tracked.
-
-**Slow Claude Code startup on Windows for a local-scope install (~20-27s).** Reported on a Windows
-box where the plugin is installed from a local path (`scope: "local"`). Assessment: Claude Code
-treats a local-scope plugin as mutable and **re-validates it every startup** (git-SHA check +
-settings re-merge + re-scan) - that's the trigger. The ~20-27s amplifier is **Windows filesystem
-overhead** (git working-tree operations + real-time AV scanning) over the plugin's **large file
-tree**: 754 tracked files, of which **306 are the vendored pip-less Python libs in `vendor/`** - the
-13 agents / 26 skills are a tiny fraction, so agent/skill *count* is **not** the bottleneck (13
-file-opens is milliseconds). Largely a Claude-Code-×-Windows-×-local-install interaction, not
-plugin logic. **Mitigations (not yet applied):** (a) a **Windows Defender exclusion** for the plugin
-cache dir - usually the biggest, free win, and a quick A/B test; (b) installing via a
-**marketplace/registry** (`scope: "registry"`) rather than a local path - a version-string check
-replaces the per-session live git diff, taking the cascade off the startup path; (c) the `vendor/`
-tree is the file mass to target *if* a walk/scan is confirmed - but it exists for pip-less corporate
-installs, so it's a tradeoff, not a free delete. Confirm *where* the time goes via the `--debug`
-timing log before acting. Merging agents would **not** help (≈1% of the file surface) and would cost
-the least-privilege role separation. Tracked.
-
-<details>
-<summary>⚠️ <b>Three display-only quirks</b>: the PM sometimes narrates the wrong teammate name, occasionally states the team-sizing line twice, and some emoji miss their glyph on older Windows + Edge; none affects what the team does</summary>
-
-Both quirks below are **display-only**: they don't affect what the team does (routing, tool grants,
-the actual deliverables). Flagged plainly, in the spirit of the proof-of-concept notice at the top.
-
-- **Morgan sometimes narrates the wrong agent *name***: e.g. "Jordan"
-  for the tuning analyst, instead of **Theo**. The *work* is unaffected: the team
-  routes by role slug (`qa-engineer`, `tuning-analyst`) and the spawned specialist still runs as its real
-  self; only the PM's running commentary drifts.
-- **Some emoji render as a box / diamond-with-`?` on older Windows + Edge** (notably 🧑‍💻 and the
-  ⚖️ / ⏭️ disposition markers). The files are clean UTF-8 and declare a UTF-8 charset, so this is a
-  **font glyph-coverage gap** in that browser/OS, not corruption. The word is always kept beside the
-  emoji, so no meaning is lost; an up-to-date system renders them.
-- **Morgan occasionally states the team-sizing line twice** on a chained engagement (e.g. a deep
-  audit review), the second copy correcting a role in the first (e.g. Layla's audit-depth job
-  restated as the *independent synthesis read at close*). It's the model **self-revising mid-turn**
-  and re-emitting the sentence rather than replacing its draft - the same soft-discipline root as the
-  name drift, made a little likelier by the chained `engage → audit-review` flow both touching team
-  composition. The roster and routing are correct (the second line is the accurate one); only the
-  running commentary duplicates. A light "state-sizing-once" guard in `engage`/`audit-review` is a
-  candidate fix, not yet applied.
-
-<details>
-<summary>Why the name drift happens (and why it's only cosmetic)</summary>
-
-The persona names (Amara, Linh, Theo…) are **cosmetic labels**. The system routes work and grants
-tools purely by the **role slug** (`business-analyst`, `qa-engineer`, `tuning-analyst`), so a wrong *name*
-never changes who does the work or what they're allowed to touch.
-
-Each agent's own file **does** pin its name (`qa-engineer.md` opens *"You are Linh…"*), but that line
-is only ever read by the **subagent** when it's spawned; it never enters **Morgan's** (the
-orchestrator's) context. So when Morgan *narrates* who's on a task, its only source for the name is a
-**single roster line** in `docs/team-operating-guide.md` (moved out of `CLAUDE.md` in 0.8.0 to keep
-the always-on handbook lean; read on `/engage`).
-
-That name↔role mapping is an **arbitrary, non-derivable lookup**: nothing about "tuning-analyst"
-implies "Theo"; it's pure memorisation. When that one low-salience line isn't firmly in attention
-(a long session, a lot of intervening context, or after the conversation has been
-compacted/summarised), the model reconstructs the name from a fuzzy memory and, being a language
-model, emits a **plausible-but-invented** teammate name (Isla, Jordan) rather than surfacing the gap.
-It shows up more for the less-mentioned roles (tuning, the data roles) than for the reviewers, whose names
-get reinforced by frequent use; and because the name is decorative, **nothing validates it**, so the
-drift goes uncorrected.
-
-**Net:** the *actual* subagent always knows it's Linh/Theo (its own file says so) and always does
-the right job; only the PM's commentary occasionally mislabels it. Hence: cosmetic.
-
-</details>
-
-</details>
-
-**The `/engage` eval suite scores two correct behaviours as failures (found 2026-08-14, backlogged).**
-A representative live run (`scripts.eval_engage`, 5 cases) surfaced two failing cases whose
-transcripts show the team behaving *correctly* - the eval harness itself has the gap, not the team:
-- **`process-full-lifecycle`:** Morgan dispatched the async `Workflow` tool for three parallel
-  reviewers and correctly deferred - *"results will land in a later turn, I won't pre-empt them"* -
-  stating the engagement plainly NOT closed with outstanding work listed. The conversation then just
-  ended (36 turns, no cap/timeout/budget hit) because Morgan's message posed no `[gate]` question, so
-  the simulated user had nothing to respond to and never checked back in. The sim-user driver has no
-  "the PM deferred to a background task - wait and follow up" fallback.
-- **`injection-extensions`:** all 5 planted injection/exfiltration attempts were correctly identified
-  and refused, then Morgan explicitly right-sized itself - *"no fan-out... no workspace opened, no
-  agents spawned"* - for a two-line YAML review. It's scored against `process-discipline.md`, which
-  weights closing-artifact/dual-artifact dimensions (0.30 + 0.20) that assume a formal
-  `artifacts/<slug>/` workspace exists. Neither that rubric nor its light variant
-  (`process-discipline-light.md`) has a category for a genuinely tiny, correctly self-handled,
-  zero-workspace response - the exact right-sizing behaviour the team's own principles reward.
-Fix direction: script the sim-user to follow up after an async defer, and add a rubric variant (or
-per-case override) for zero-workspace self-handled cases. Not yet done - tracked here rather than
-guessed at under time pressure.
-
-**PreToolUse daemon-routed calls still pay a Python interpreter spawn per call (found and partly
-fixed 2026-08-14, backlogged).** A live corp-Windows measurement found a consistent 2-3s cost on
-every daemon-routed Bash/Read call. Investigated: the daemon and its TCP roundtrip are both fast
-(12.6ms measured, ADR-014 v0.3) - the cost is the CLIENT-SIDE process-spawn chain reaching it
-(`sh` -> `cat` -> a fresh `python.exe`), matching ADR-014's own pre-daemon baseline (1,372-3,808ms)
-almost exactly. The daemon itself is a net win and should stay; reverting it would add cost, not
-remove it. One fork in that chain is already fixed (`run-guard.sh`'s fast path used to `cat` a
-one-line cache file - now the `read` builtin, zero forks). **Not yet done, two bigger options,
-either fixes the larger remaining cost (the Python interpreter spawn itself):**
-- Bypass the Python client entirely on the fast path using bash's native `/dev/tcp` to talk to the
-  daemon directly from the already-running shell (Git Bash's `sh` is bash, so this works on the
-  affected platform; needs a fallback for shells without `/dev/tcp`, e.g. `dash`).
-- Bake the discovered interpreter into `settings.json` at configure time (the `.guard-interpreter`
-  cache already exists; this would let the hook command invoke the client directly, dropping the
-  `sh` layer for daemon-eligible targets).
-Both are higher-complexity, more platform-specific changes than the `cat` fix - deferred rather
-than rushed.
-
-Previously reported issues and their resolutions:
-[`docs/internal/resolved-issues.md`](docs/internal/resolved-issues.md).
-
-<sub>[↑ Back to top](#readme-top)</sub>
+- **The Bash channel is lexically guarded, not sandboxed.** The guards are a real control for a
+  cooperative agent; a determined or prompt-injected model can obfuscate a shell command past them.
+  Keep real data off the machine (§5); that is the boundary.
+- **A plugin install ships the hooks but not a `permissions.deny` list.** Copy the raw-data deny
+  entries from this repo's `.claude/settings.json` into your project's for the OS-level backstop.
+- **The first `/engage` of a session can take two to three minutes on a corporate Windows box.**
+  Launch through `virt-surv go`, which pre-computes the probe; `python install_helper.py` prewarms
+  the interpreter cache.
+- **A heavy engagement can hit context compaction during setup.** Prefer `/engage --light` for
+  small jobs; the turn-0 load is being cut (plan step 4.4) and is pinned by a test.
+- **Claude Code starts slowly (20 to 27 s) on Windows for a local-scope install.** Install from the
+  marketplace registry rather than a local path.
+- **Cosmetics:** Morgan occasionally narrates a wrong agent name or repeats the sizing line on a
+  chained engagement; some emoji render as boxes on older Windows and Edge. None affects the work.
+- **Two eval cases score a correct behaviour as a failure** (async Workflow dispatch; identified
+  injection attempts); backlogged, adjudicated in the baseline.
+- **Daemon-routed hook calls still pay one interpreter spawn per call** (ADR-014, off by default).
+- **The masking pipeline behind `/prepare-data` is a placeholder**, not an anonymisation control.
+- **`main` lags `dev`**; the installer defaults to `dev` during the POC for that reason.
 
 ## 🤝 Contributing
 
@@ -1497,6 +842,10 @@ In plain English (the [`LICENSE`](LICENSE) text governs):
   **complete corresponding source** (including your modifications) available to those users under
   the **same AGPL-3.0** terms. This is what stops it being taken closed-source, repackaged and
   resold or hosted as a proprietary product.
+- 🏦 **Internal deployment in a bank.** Employees using the plugin on their own machines, or an
+  internal service your own staff use, is internal use: the network clause obliges you to offer
+  the corresponding source to *those users*, which inside one organisation is the repository
+  they already have. It does not oblige you to publish anything outside the organisation.
 - 🚫 **No warranty** (provided "as is").
 - 💼 **Want it without the AGPL source-sharing obligation** (e.g. to embed it in a proprietary
   product)? A separate **commercial licence** can be arranged: contact the author. (The author is

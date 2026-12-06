@@ -14,17 +14,36 @@ the close machinery (roughly $3-8); plus the perf pass if chosen (~$0.5-1). **Ex
 engagement ALL-IN at roughly 2x the pass figure** - orchestration, scoring, the challenge and
 artifacts ride on top - and more when caches run cold (5-minute TTL boxes). Budget status:
 <DAILY/HEADROOM line when a budget is recorded>." Scale the figures to the target's size
-honestly; the pass price and the all-in are both stated so neither is mistaken for the other -
+plainly; the pass price and the all-in are both stated so neither is mistaken for the other -
 order-of-magnitude is the point, not a quote. **Size mechanically, output a NUMBER, never a
 listing** (live 2026-08-17: a sizing `find` dumped 217 paths into the transcript, and the
-count included caches, artifacts/ and `.claude/` internals - junk that overstates the
+count included caches, VSIT/engagements/ and `.claude/` internals - junk that overstates the
 codebase and misprices the review). In order: the codebase map's inventory when
-`docs/codebase-map.md` exists · `git ls-files | wc -l` in a repo (respects .gitignore) ·
-last resort, a count-only `find`/`Get-ChildItem` excluding caches, `artifacts/` and
+`VSIT/shared/map.md` exists · `git ls-files | wc -l` in a repo (respects .gitignore) ·
+last resort, a count-only `find`/`Get-ChildItem` excluding caches, `VSIT/engagements/` and
 `.claude/`. Diff targets size by `git diff --stat`'s summary line. **Name the derived target in the same message**
 ("Target: uncommitted diff, 12 files - say if you meant something else"): the target is
 derived, not asked (`deep-review` step 2), and this line is where a wrong derivation gets
 corrected - never a later screen or its own turn.
+
+**State what is NOT covered, in the same message (2026-08-20).** Scope is a real cost/coverage
+choice and it was being taken silently. Two lines, never a screen, never its own turn - the
+remainder is a NUMBER from the same sizing ladder above, never a file listing:
+
+> Scope: what's changed - the uncommitted diff, 12 files.
+> Not covered: the other 180 files here. A pre-existing secret, PII in a fixture or an
+> undocumented threshold outside the diff won't be seen - those files are never read. Say
+> "full review" for the whole working directory (roughly Nx this pass), or just answer the menu.
+
+Rules: **price both scopes**, one clause each, order-of-magnitude like the depth figures.
+**Invert it when the derived scope is already full** ("whole working directory, ~180 files -
+narrower and cheaper if you only want your own changes, but nothing is uncommitted here") so
+the cheaper option is offered in both directions and the line never reads as an upsell. **Omit
+the second line entirely when nothing is excluded** - boilerplate on a complete pass is noise.
+**At Audit depth, say scope is fixed** rather than offering a narrowing: Audit keeps
+pre-existing in scope by definition, and a diff-scoped audit would be an audit-ready verdict
+over code nobody read. Never auto-widen because the diff looks small, or auto-narrow because
+the repo looks big: state, and let the user correct in one word.
 
 **Critical construction rules:**
 - **Ask Q1, Q2, Q3 and Q4 in ONE `AskUserQuestion` call** (one screen, not four round-trips).
@@ -37,6 +56,8 @@ corrected - never a later screen or its own turn.
   work was even classified as a review. Never carry `Execution` or `Data safety` into this call:
   by step 1b they are already answered and recorded, not still pending.
 - **Headers:** Q1 `Depth` · Q2 `Performance` · Q3 `Fix-cycle` · Q4 `Origin` (locked, like the option wording).
+  `locked_menu_guard.py` parses this line and the option tables below at runtime, so a change here
+  changes what the guard accepts; it also blocks any of these option sets asked under another header.
 - **Q1 (depth) is single-select** - exactly one depth; Quick ⊂ Deep ⊂ Audit.
 - **Q2 (performance) is a SEPARATE question** (yes/no) - never merged into the depth list.
 - Every depth produces the **same clean findings artifact** - keep the option descriptions

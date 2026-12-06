@@ -31,12 +31,19 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 REPO = Path(__file__).resolve().parents[1]
-STAGED_PATH = REPO / "scripts" / "staged_hooks" / "guard-findings-pack-write.py"
+STAGED_PATH = staged_or_live("guard-findings-pack-write.py")
 LIVE_PATH = REPO / ".claude" / "hooks" / "guard-findings-pack-write.py"
 
-_SCOPED_AGENTS = ("code-reviewer", "compliance-reviewer", "model-validator", "performance-reviewer")
+_SCOPED_AGENTS = (
+    "code-reviewer",
+    "compliance-reviewer",
+    "model-validator",
+    "performance-reviewer",
+    "data-quality-reviewer",  # 2026-09-13, framework review step 4.6
+)
 
 
 def _run(payload: dict) -> int:
@@ -166,7 +173,7 @@ def test_scoped_agent_cannot_edit_the_rendered_report_directly():
 
 
 def test_scoped_agent_cannot_write_a_findings_looking_path_in_the_wrong_directory():
-    """The shape must be genuinely under artifacts/.../data/, not just contain the
+    """The shape must be under artifacts/.../data/, not just contain the
     filename pattern anywhere in a path."""
     assert _blocks("Write", {"file_path": "data/findings-x.jsonl"}, "compliance-reviewer")
     assert _blocks(
@@ -393,3 +400,133 @@ def test_live_guard_matches_staged_once_applied():
         "live guard-findings-pack-write.py differs from its staged copy - "
         "run: bash scripts/apply-guard-findings-pack-write.sh"
     )
+
+
+# ------------------------------------------------ both layouts, and no escaping either
+
+
+def test_scoped_agents_can_write_the_new_layout_pack():
+    """The four reviewers are told to write VSIT/engagements/<slug>/data/findings-*.jsonl
+    (code-reviewer.md and its three siblings). This guard matched `artifacts/` only, and
+    PREFER_NEW_LAYOUT has been true since 2026-08-28, so every project created since then
+    blocked its own reviewers on their own pack and they fell back to prose - the
+    double-context cost the Write grant exists to remove. Found 2026-09-11.
+    """
+    for agent in (
+        "code-reviewer",
+        "compliance-reviewer",
+        "model-validator",
+        "performance-reviewer",
+    ):
+        assert not _blocks(
+            "Write",
+            {"file_path": "VSIT/engagements/my-slug/data/findings-my-slug.jsonl"},
+            agent,
+        ), agent
+
+
+def test_scoped_agents_can_write_a_flat_new_layout_pack():
+    assert not _blocks(
+        "Write", {"file_path": "VSIT/engagements/data/findings-x.jsonl"}, "model-validator"
+    )
+
+
+def test_new_layout_absolute_and_windows_paths_work_too():
+    """Same contract the legacy layout already had."""
+    assert not _blocks(
+        "Edit",
+        {"file_path": "/home/user/project/VSIT/engagements/s/data/findings-s.jsonl"},
+        "compliance-reviewer",
+    )
+    assert not _blocks(
+        "Write",
+        {"file_path": r"C:\project\VSIT\engagements\s\data\findings-s.jsonl"},
+        "model-validator",
+    )
+
+
+def test_a_traversal_segment_is_refused_in_either_layout():
+    """The regex anchors on a SEGMENT, so these matched its shape while pointing somewhere
+    else entirely. A grant scoped to one file is worth nothing if the path can leave."""
+    for bad in (
+        "artifacts/../data/findings-x.jsonl",
+        "artifacts/../../../etc/artifacts/data/findings-x.jsonl",
+        "VSIT/engagements/../../data/findings-x.jsonl",
+        r"VSIT\engagements\..\..\data\findings-x.jsonl",
+    ):
+        assert _blocks("Write", {"file_path": bad}, "code-reviewer"), bad
+
+
+def test_a_non_pack_path_is_still_refused_in_the_new_layout():
+    assert _blocks("Write", {"file_path": "VSIT/engagements/s/data/notes.md"}, "code-reviewer")
+    assert _blocks("Write", {"file_path": "src/app.py"}, "code-reviewer")
+
+
+# =========================================== Bash channel (2026-09-12 audit, H-14 / W-7)
+#
+# The scoping was Write/Edit-only while all four scoped agents hold Bash, so the shell was an
+# unrestricted write channel out of a grant CLAUDE.md §6 calls mechanically enforced. Both
+# directions here: the shapes that write outside the pack now block, and the read-only work
+# these agents actually do all day still runs.
+
+import pytest  # noqa: E402 - appended section, kept next to the tests that use it
+
+
+_OUTSIDE_WRITES = (
+    "cat findings.jsonl > /tmp/stolen.jsonl",
+    "echo x >> ../../etc/notes",
+    "tee /tmp/out.txt",
+    "cp artifacts/x/data/findings-a.jsonl /tmp/copy.jsonl",
+    "mv a.txt /tmp/b.txt",
+    "sed -i 's/a/b/' scripts/ingest.py",
+    "touch /tmp/marker",
+    "python -c \"open('/tmp/x','w').write('y')\"",
+)
+
+
+@pytest.mark.parametrize("cmd", _OUTSIDE_WRITES)
+@pytest.mark.parametrize("agent", _SCOPED_AGENTS)
+def test_a_scoped_agent_cannot_write_outside_its_pack_via_bash(agent, cmd):
+    assert _blocks("Bash", {"command": cmd}, agent)
+
+
+_READ_ONLY = (
+    "cat artifacts/x/data/findings-a.jsonl",
+    "grep -c findings artifacts/x/data/findings-a.jsonl",
+    "ls artifacts/x/data",
+    "ruff check scripts/",
+    "git diff --stat",
+    "wc -l artifacts/x/data/findings-a.jsonl 2>/dev/null",
+)
+
+
+@pytest.mark.parametrize("cmd", _READ_ONLY)
+@pytest.mark.parametrize("agent", _SCOPED_AGENTS)
+def test_a_scoped_agent_can_still_read_and_analyse(agent, cmd):
+    assert not _blocks("Bash", {"command": cmd}, agent)
+
+
+@pytest.mark.parametrize("agent", _SCOPED_AGENTS)
+def test_a_scoped_agent_may_append_to_its_own_pack_via_bash(agent):
+    cmd = "echo '{}' >> artifacts/review/data/findings-code.jsonl"
+    assert not _blocks("Bash", {"command": cmd}, agent)
+
+
+@pytest.mark.parametrize("cmd", _OUTSIDE_WRITES)
+def test_an_unscoped_caller_is_untouched_on_bash(cmd):
+    """The orchestrator's own calls and every build agent's: this guard has no opinion."""
+    assert not _blocks("Bash", {"command": cmd}, None)
+    assert not _blocks("Bash", {"command": cmd}, "rules-developer")
+
+
+def test_the_size_cap_and_the_scope_check_agree_on_what_a_pack_path_is():
+    """H-31: the size half used the raw shape regex while the scope half used _pack_path_ok,
+    so a traversal path was refused by one and measured by the other."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gfpw_staged", STAGED_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    traversal = "artifacts/../data/findings-x.jsonl"
+    assert mod._ALLOWED_PATH_RE.search(traversal)  # the shape still matches
+    assert not mod._pack_path_ok(traversal)  # and the one definition refuses it

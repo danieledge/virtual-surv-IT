@@ -77,7 +77,32 @@ import html
 import json
 import re
 import sys
+import re as _re
 from pathlib import Path
+
+
+def _vsit_paths():
+    """The layout resolver (VSIT migration), imported lazily.
+
+    Lazy because this file may run standalone from a bare clone where `scripts/` is not yet
+    on sys.path - the same reason the other cross-script imports here are deferred.
+
+    Searches its own directory AND a sibling `scripts/`, because this file also exists as a
+    staged copy under `scripts/staged_hooks/`, which the human applies. A first version
+    looked only beside __file__ and the staged copy died with ModuleNotFoundError - caught
+    by the tests that run the staged copies directly, which is what they are for."""
+    import sys as _sys
+
+    _here = Path(__file__).resolve().parent
+    for _candidate in (_here, _here.parent, _here.parent / "scripts"):
+        if (_candidate / "vsit_paths.py").is_file():
+            if str(_candidate) not in _sys.path:
+                _sys.path.insert(0, str(_candidate))
+            break
+    import vsit_paths
+
+    return vsit_paths
+
 
 try:  # repo-relative import (python -m scripts.dashboard) with a fallback for direct runs
     from scripts.check_artifacts import (
@@ -163,7 +188,7 @@ def read_team_preferences(project: Path) -> dict:
     """`.claude/team-preferences.json` - docx export and regulatory citations, both
     opt-in/opt-out project-wide settings. Absent file reads as today's defaults (docx
     off, citations on), matching engage_probe.py's own interpretation exactly."""
-    p = project / ".claude" / "team-preferences.json"
+    p = _vsit_paths().preferences_file(project)
     try:
         data = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -185,7 +210,7 @@ def read_tool_probe(project: Path) -> dict | None:
     check-review-tools.sh) - a plain-text report, parsed defensively by regex against its
     own known header lines rather than assuming a stricter format. None when no cache
     exists yet (never probed) - distinct from a 0/N cache, which means probed-and-empty."""
-    p = project / ".claude" / ".tool-availability"
+    p = _vsit_paths().local_file("tool_availability", project)
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
         age_days = (_dt.datetime.now().timestamp() - p.stat().st_mtime) / 86400
@@ -307,7 +332,7 @@ def gate_findings_for(artifacts: Path) -> list[str]:
 
 def project_summary(project: Path) -> dict:
     """Facts about one working project, all from files on disk. Read-only throughout."""
-    artifacts = project / "artifacts"
+    artifacts = _vsit_paths().engagements_dir(project)
     emails = sorted(artifacts.rglob("engagement-summary-*.txt")) if artifacts.is_dir() else []
     engagements = engagement_rows(artifacts)
     archived = archived_slugs(artifacts) if artifacts.is_dir() else []
@@ -395,15 +420,56 @@ _MODEL_PRICING_PER_MTOK: dict[str, tuple[float, float, float, float, float]] = {
 }
 
 
+_CONTEXT_SUFFIX = _re.compile(r"\[[^\]]*\]$")  # claude-opus-5[1m]
+_DATE_SUFFIX = _re.compile(r"-\d{8}$")  # claude-haiku-4-5-20251001
+
+
+def normalise_model(model: str | None) -> str:
+    """The pricing key for a model id as transcripts actually spell it.
+
+    Live IDs carry two suffixes the table above does not: a context-window marker
+    (`claude-opus-5[1m]`) and a release date (`claude-haiku-4-5-20251001`). Neither changes
+    the rate, and neither matched - so every message from the models this machine actually
+    runs priced as None and was quietly counted as "partially priced" (found 2026-08-25
+    while removing a duplicate rate table). That is not cosmetic: `budget-status` measures an
+    unattended run against its ceiling using this function, so an unpriceable model means the
+    ceiling was being compared against an under-counted spend.
+
+    Deliberately strips only these two suffixes. Anything else unknown still returns
+    unpriced, which is the honest answer for a model nobody has set a rate for."""
+    if not model:
+        return ""
+    key = _CONTEXT_SUFFIX.sub("", str(model).strip())
+    return _DATE_SUFFIX.sub("", key)
+
+
+# The date the table above was last refreshed. Exposed so anything that SHOWS a cost can
+# say how stale its rates are, rather than presenting a figure with no provenance.
+PRICING_AS_OF = "2026-08-08"
+
+
+def price_usage(model: str | None, usage: dict) -> float | None:
+    """Public entry point for pricing one usage block - see `_price_usage`.
+
+    Exists so other tools price through THIS table instead of carrying their own. On
+    2026-08-25 the workflow view shipped with a second, hand-written table that disagreed
+    with this one (opus at 15/75 against 5/25, fable at 3/15 against 10/50) - two tables
+    that disagree are worse than one that is stale, because the ceiling in an unattended run
+    is measured against this one and the two would have reported different costs for the
+    same run."""
+    return _price_usage(model, usage)
+
+
 def _price_usage(model: str | None, usage: dict) -> float | None:
     """Dollar cost of one message's usage at current list pricing. Returns None - never a
     guess - when the model isn't in the pricing table: synthetic/internal messages (model
     `<synthetic>`), a missing model field on older transcripts, or a model released after
     this table was last refreshed. Callers surface that as "estimate, partially priced"
     rather than silently underselling the total."""
-    if not model or model not in _MODEL_PRICING_PER_MTOK:
+    key = normalise_model(model)
+    if not key or key not in _MODEL_PRICING_PER_MTOK:
         return None
-    price_in, price_out, price_cw5, price_cw1, price_cr = _MODEL_PRICING_PER_MTOK[model]
+    price_in, price_out, price_cw5, price_cw1, price_cr = _MODEL_PRICING_PER_MTOK[key]
     cache_creation = usage.get("cache_creation") or {}
     cw_5m = int(cache_creation.get("ephemeral_5m_input_tokens") or 0)
     cw_1h = int(cache_creation.get("ephemeral_1h_input_tokens") or 0)
@@ -629,7 +695,7 @@ def _has_team_fingerprint(project: Path) -> bool:
     The check below is the one real remaining usage trace that ISN'T already covered by the
     registry: a generated codebase map (real registry engagements are covered by the check
     below that)."""
-    artifacts = project / "artifacts"
+    artifacts = _vsit_paths().engagements_dir(project)
     if find_codebase_map(project) is not None:
         return True
     registry = artifacts / "engagements.json"
@@ -1274,7 +1340,7 @@ def obligation_coverage(projects: list[dict]) -> list[dict]:
     register = _load_register()
     tally: dict[str, dict] = {}
     for p in projects:
-        artifacts_root = p["path"] / "artifacts"
+        artifacts_root = _vsit_paths().engagements_dir(p["path"])
         for e in p.get("engagements") or []:
             pack_dir = (
                 artifacts_root if e.get("dir") in (None, "(flat)") else artifacts_root / e["dir"]
@@ -1543,7 +1609,7 @@ def _engagement_json(e: dict, project_path: Path) -> dict:
     # Same pack-dir resolution as obligation_coverage()/_engagement_extras() - a workspaced
     # engagement lives at artifacts/<dir>, a legacy flat pack's artifacts sit at artifacts/
     # itself (dir is None or the "(flat)" sentinel scan_engagements() uses).
-    artifacts_root = project_path / "artifacts"
+    artifacts_root = _vsit_paths().engagements_dir(project_path)
     pack_dir = artifacts_root if e.get("dir") in (None, "(flat)") else artifacts_root / e["dir"]
     return {
         "slug": e.get("slug"),
@@ -1772,6 +1838,9 @@ def main(argv: list[str] | None = None) -> int:
     generated = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     if args.json_out:
         payload = emit_json(projects, usage, generated)
+        # A fresh clone has no dashboard-ui/data/ (the file is gitignored, the dir is not
+        # tracked), so the first `npm run data` on CI failed on the write (2026-09-12).
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -1780,6 +1849,7 @@ def main(argv: list[str] | None = None) -> int:
             "run `npm run dashboard` in dashboard-ui/ to build the UI."
         )
     else:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(render(projects, usage, generated), encoding="utf-8")
         print(f"Dashboard written to {args.out} - open it in a browser (file://).")
     return 0

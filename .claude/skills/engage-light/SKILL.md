@@ -1,5 +1,5 @@
 ---
-description: The low-ceremony front door - an explicit light engagement for small, non-regulated work (same safety, minimal artifacts)
+description: Engine behind `/engage --light` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <a small task, quick review, utility script or question - NOT detection logic>
 disable-model-invocation: true
 ---
@@ -44,7 +44,7 @@ access, external I/O, crypto, secrets, or PII/data handling), fold the same secu
 offer standard `/engage` makes into this exchange (header `Security`, single-select: *review
 only* · *review + a dedicated security audit* (`/security-audit`)) - never a separate
 round-trip; light stays low-ceremony, not lower-safety. Open the state with the profile recorded (this creates the engagement's own workspace
-`artifacts/<slug>/`; if other engagements already exist - check the `RESUME_MENU` field of
+`VSIT/engagements/<slug>/`; if other engagements already exist - check the `RESUME_MENU` field of
 an already-injected `<engage-probe-result>` block first, same as `/engage`'s own step 0b;
 only run `<python> -m scripts.engagement_state list --menu` yourself when that's absent -
 and, if `open` is non-empty, read
@@ -60,11 +60,11 @@ session's very first turn). **Go-ahead gate stays** - one
 single-select question (Proceed / Adjust / Stop).
 
 **3. Deliver lean.** Right-size out loud as ever, but capped: **2-3 agents, no parallel
-fan-outs** (typically one builder + one reviewer, or a single analyst). **The security-audit
-fold-in from step 2 is the one deliberate exception to this cap** - if the user picked "review
-+ a dedicated security audit," that is a genuine second specialist pass on top of the 2-3, not
-counted against it (the same logic as light "not lower-safety"); say so out loud when it
-applies rather than leaving the cap looking violated. Evidence tags
+fan-outs** (typically one builder + one reviewer, or a single analyst). There is no exception
+to the cap: if the user picked "review + a dedicated security audit," that audit dispatches
+two reviewers concurrently and is standard-profile work, so apply the upgrade rule below
+(`set-profile standard`, one line saying why) rather than running a fan-out under a light
+banner (2026-09-13 framework review, step 4.8). Evidence tags
 (📊/🧠) and the blocked/⛔ discipline apply unchanged. **If deliverable code is produced, the
 mandatory chain applies in full kind, light in count**: tests (project's own framework,
 command recorded) → ONE code-review pass with fixes → ONE independent QA verification cycle
@@ -73,7 +73,23 @@ code is produced or changed** (a review of existing code, an analysis, a questio
 developer-handover doc is produced** (DoD "Documented for handover") - the review's own
 findings and 🔵 Developer guidance section are the deliverable.
 
-**4. Close-lite.** `set-status closing` first (marks the close window on disk - the summary
+**4. Challenge it once, before closing.** Light drops the independent reviewer by design, so
+this question is all that stands between "no reviewer" and "no review". Ask it of the work you
+just did; answer out loud in two or three lines:
+
+> **What would make this wrong, incomplete or unsafe?**
+
+Each answer carries a consequence, so none is a shrug. **Wrong** - something tagged 📊
+that is really 🧠, a figure taken on trust, a file reasoned about but never read: re-tag or
+verify it **before** the close, never in a caveat. **Incomplete** - part of the ask the
+deliverable does not cover: name it in the summary email as residual risk, since a stated gap
+is a finding and an unstated one a defect. **Unsafe** - data handling, execution, secrets or a
+regulated obligation thinned by light's reduced ceremony: an **upgrade trigger**, not a
+caveat, as is uncertainty the first pass left open - light is a ceremony choice,
+never a confidence claim. Found nothing? Say so in one line and close: a silent self-check
+reads like one that never ran.
+
+**5. Close-lite.** `set-status closing` first (marks the close window on disk - the summary
 email written next is legitimate close work, register R5); run the **citations gate**,
 unchanged from standard - `<python> -m scripts.check_citations` over the artifacts
 (`.claude/skills/engage/references/close-checklist.md` §Citations gate: anything flagged
@@ -82,16 +98,17 @@ close) - then `<python> -m scripts.check_artifacts --fix` and fix the list; then
 `set-team`, `finalise-artifacts`, `set-footprint`, and `set-status closed --verdict "..."` -
 the close runs the DoD gate itself and refuses on findings (register R6).
 **No delivery report** - but the **engagement-summary email stays, kept SHORT**
-(`engagement-summary-<slug>.txt` in artifacts/, signed as Morgan, "Hi," if the requester's
+(`engagement-summary-<slug>.txt` in VSIT/engagements/, signed as Morgan, "Hi," if the requester's
 name is unknown): a few lines covering what was done, the evidence in one line (test counts,
 verdict), residual risk, and ONE concrete next step - never a call or meeting. Every close
 ends with Morgan's email, whatever the profile. **The codebase map update is NOT waived**
 (ADR-003: both directions are mandatory at every close - append the §3 history row with the
 Team-ver, and correct/deprecate any entry found wrong; register M4 removed light's former
-opt-out). Light may keep NEW §2 entries minimal when the architecture genuinely did not
+opt-out). Light may keep NEW §2 entries minimal when the architecture did not
 change - the history row and corrections never are. Human sign-off remains the user's act.
 
 **Upgrade rule (standing):** the moment scope grows past light - detection logic appears, a
-regulated obligation enters, the deliverable needs the full artifact set -
+regulated obligation enters, the deliverable needs the full artifact set, or step 4's
+challenge lands on unsafe or uncertain -
 `<python> -m scripts.engagement_state set-profile standard`, say why in one line, and follow
 the full `/engage` flow from the matching phase. Never silently continue light.

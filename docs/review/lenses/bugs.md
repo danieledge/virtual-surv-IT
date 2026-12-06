@@ -17,6 +17,9 @@ Avoid nitpicks (those are 🔵 style/form or filtered).
 - **Error handling gaps** - swallowed exceptions, bare `except`, unhandled rejections.
 - **Infinite loops / non-termination** - missing base case or break.
 - **State mutation** - unexpected side effects, mutating shared/aliased state.
+- **Test gaming** - tests that special-case known inputs, memorise expected outputs, assert on
+  implementation detail, or were weakened until they passed. Logic that only recognises its own
+  fixtures is a **missed alert wearing a passing test**.
 - **Detection-logic correctness (this domain)** - would the change cause a **missed alert**
   (false negative) or a **false alert** (false positive)? Wrong threshold comparison
   (`>` vs `>=`), boundary handling, timezone/epoch mistakes, dropped records in a filter. These

@@ -24,7 +24,7 @@ detection code, one tunes it, and one signs it off.
 And "the systems" means more than detection rules. The same team builds the **data
 pipelines** that feed surveillance, **scripts** that transform or reconcile data (in Python,
 Scala, Java, PowerShell or Bash), **reporting**, **tooling** - or simply **reviews** existing
-code to check it's robust and would survive an audit. A detection rule is just the worked
+code to check it is sound and would survive an audit. A detection rule is just the worked
 example in this repo.
 
 This repository is the **setup for that virtual engineering team** - the job descriptions,
@@ -234,7 +234,7 @@ It's the template every other detection in this team would follow.
    start - after that, simply chat back and forth; Morgan stays with you for the whole
    session.
 3. You get back proper deliverables - each as both a **Markdown** file and a ready-to-share
-   **HTML** file. Each piece of work gets its own folder under `artifacts/`, with a
+   **HTML** file. Each piece of work gets its own folder under `VSIT/engagements/`, with a
    `START-HERE.md` index that always shows what it is, whether it's finished, and what to
    read in what order - so anyone opening the folder later can pick it up cold.
 4. Everything is checked automatically: tests must pass, no secrets or real data can sneak
@@ -262,4 +262,4 @@ it organises and does the work - you stay in the loop at the decision points.
 
 ---
 
-Next: [Demos](demos/README.md) · [FAQ](FAQ.md) · [Glossary](glossary.md) · [README](../README.md)
+Next: [Demos](demos/review-demo.md) · [FAQ](FAQ.md) · [Glossary](glossary.md) · [README](../README.md)

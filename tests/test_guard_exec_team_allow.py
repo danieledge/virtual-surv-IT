@@ -13,9 +13,11 @@ byte-identical to the live guard's).
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -27,7 +29,7 @@ def _load(path: Path):
     return module
 
 
-STAGED = _load(REPO / "scripts" / "staged_hooks" / "guard-code-execution.py")
+STAGED = _load(staged_or_live("guard-code-execution.py"))
 LIVE = _load(REPO / ".claude" / "hooks" / "guard-code-execution.py")
 
 
@@ -43,7 +45,7 @@ def _allowed(seg: str) -> bool:
 # for consent to run a front-door script". A basename missing from _TEAM_SCRIPT_NAMES means a
 # consent prompt for the team's own tooling.
 #
-# Deliberately NOT auto-derived from a glob over scripts/: that would let a genuinely new tool
+# Deliberately NOT auto-derived from a glob over scripts/: that would let a new tool
 # silently allow-list itself, which is the opposite of the intent. The list is curated, and this
 # test is the reminder to curate it.
 _FRONT_DOOR_SCRIPTS = (
@@ -156,9 +158,36 @@ def test_quote_smuggling_does_not_wave_through():
     assert LIVE._TEAM_ALLOW.match(cmd) is None  # the hole stays closed in the live guard
 
 
-def test_exec_patterns_identical_to_live_guard():
-    """The fix loosens ONLY the team allow-list; the execution net must not drift."""
-    assert STAGED._EXEC_PATTERNS == LIVE._EXEC_PATTERNS
+_ANCHORED_2026_09_13 = {
+    r"\buv\s+run\b|\bpoetry\s+run\b|\bpipenv\s+run\b|\btox\b|\bnox\b|^make\b|\bdocker\s+run\b": (
+        r"\buv\s+run\b|\bpoetry\s+run\b|\bpipenv\s+run\b|^(?:\w+=\S+\s+)*(?:tox|nox)\b|^make\b|\bdocker\s+run\b"
+    ),
+    r"\bmvn\b|\bgradle\b|\./gradlew\b": r"^(?:\w+=\S+\s+)*(?:mvn|gradle)\b|\./gradlew\b",
+    r"\bjava\s+(?!-version\b|--version\b|-help\b|--help\b|-h\b)(-jar\b|-cp\b|\S+\b)": (
+        r"^(?:\w+=\S+\s+)*java\s+(?!-version\b|--version\b|-help\b|--help\b|-h\b)(-jar\b|-cp\b|\S+\b)"
+    ),
+    r"\bjest\b|\bvitest\b|\bphp\s+\S+\.php\b|\bjulia\s+\S+\.jl\b|\blua\s+\S+\.lua\b": (
+        r"^(?:\w+=\S+\s+)*(?:jest|vitest)\b|\bphp\s+\S+\.php\b|\bjulia\s+\S+\.jl\b|\blua\s+\S+\.lua\b"
+    ),
+}
+
+
+def test_exec_patterns_never_shrink_against_the_live_guard():
+    """The execution net may only ever GROW while a fix is staged.
+
+    This asserted byte equality until 2026-09-12, when the audit's H-10 added the
+    stdin-fed execution shapes (`python <<EOF`, `python < file`, a bare interpreter on the
+    receiving end of a pipe) that the net had never covered. Equality was the wrong
+    assertion for that: it forbade a tightening as firmly as a loosening. The property
+    actually worth pinning is that nothing the live guard blocks stops being blocked, so
+    the staged list must be a superset, never a rewrite."""
+    missing = [p for p in LIVE._EXEC_PATTERNS if p not in STAGED._EXEC_PATTERNS]
+    # 2026-09-13 (framework review, step 3.4): four patterns were ANCHORED to command
+    # position, the same treatment `make` got in 0.4 and `source` in 236d2cf. Each live
+    # pattern may be absent only if its anchored form is present; the runner forms are
+    # proven still blocked in tests/test_guard_exec_hardening.py.
+    unexplained = [p for p in missing if _ANCHORED_2026_09_13.get(p) not in STAGED._EXEC_PATTERNS]
+    assert not unexplained, f"staged guard dropped live exec patterns: {unexplained}"
     assert STAGED._SEGMENT_DELIMS == LIVE._SEGMENT_DELIMS
 
 
@@ -212,7 +241,7 @@ def test_double_quoted_substitution_still_trips_the_exec_net():
 
 
 def test_single_quoted_dollar_paren_correctly_stays_literal():
-    """Single quotes genuinely suppress substitution in real bash - `echo '$(pytest)'`
+    """Single quotes suppress substitution in real bash - `echo '$(pytest)'`
     prints the literal text and never runs pytest. Confirms the fix didn't overcorrect
     into treating $(/backtick as a boundary inside SINGLE quotes too."""
     segs = STAGED._segments("echo '$(pytest)'")
@@ -221,7 +250,7 @@ def test_single_quoted_dollar_paren_correctly_stays_literal():
 
 def test_ordinary_delimiters_still_stay_literal_inside_double_quotes():
     """The fix must be scoped to command substitution ONLY - ;/&&/||/|/newline are still
-    genuinely literal text inside double quotes in real bash (this is the exact false-
+    literal text inside double quotes in real bash (this is the exact false-
     positive test_guard_hardening's own 2026-08-03 fix protects), so this must not regress."""
     cmd = 'git commit -m "close as-is; no real source data exists"'
     segs = STAGED._segments(cmd)
@@ -236,7 +265,7 @@ def test_double_quoted_exec_substitution_end_to_end_via_staged_guard(tmp_path):
     import subprocess
     import sys
 
-    staged_path = REPO / "scripts" / "staged_hooks" / "guard-code-execution.py"
+    staged_path = staged_or_live("guard-code-execution.py")
     for cmd in ('echo "$(pytest)"', 'echo "$(make)"', 'echo "`pytest`"'):
         env = {k: v for k, v in os.environ.items() if k != "CST_ALLOW_EXEC"}
         env["CLAUDE_PROJECT_DIR"] = str(tmp_path)
@@ -302,9 +331,7 @@ def test_live_guard_matches_staged_once_applied():
     fails the suite until the human applies it.
     """
     live_text = (REPO / ".claude" / "hooks" / "guard-code-execution.py").read_text(encoding="utf-8")
-    staged_text = (REPO / "scripts" / "staged_hooks" / "guard-code-execution.py").read_text(
-        encoding="utf-8"
-    )
+    staged_text = (staged_or_live("guard-code-execution.py")).read_text(encoding="utf-8")
     assert live_text == staged_text, (
         "staged guard not yet applied - run: bash scripts/apply-guard-exec-allow.sh"
     )
@@ -315,7 +342,7 @@ def test_live_guard_matches_staged_once_applied():
 
 def _load_with_env(monkeypatch, value):
     monkeypatch.setenv("CST_COMPANY_ALLOW", value)
-    return _load(REPO / "scripts" / "staged_hooks" / "guard-code-execution.py")
+    return _load(staged_or_live("guard-code-execution.py"))
 
 
 def test_new_team_script_basenames_staged():
@@ -469,3 +496,105 @@ def test_block_omits_the_inline_note_for_ordinary_exec(capsys):
     assert "ad hoc inline diagnostic" not in err
     # the standard consent instructions are still present regardless
     assert "CST_ALLOW_EXEC" in err
+
+
+# ------------------------------- 2026-08-26 staged: the interpreter invoked BY PATH
+
+
+# Live report, corporate Windows, plugin mode. `virt-surv` resolves `<python>` to an absolute
+# interpreter when the PATH is unreliable (which is the whole reason that resolution exists),
+# so the team's own front door arrived as:
+#
+#   "C:/Python313/python.exe" "C:/Users/.../virtual-surv-IT/scripts/engagement_state.py" init ...
+#
+# _TEAM_ALLOW only ever matched a BARE interpreter name, so it did not recognise the team's
+# own script, fell through to the exec check, and demanded execution consent - the exact
+# thing CLAUDE.md §7 says the gate must never cover, on the one platform least able to work
+# around it.
+_ABS_INTERPRETER_CALLS = [
+    '"C:/Python313/python.exe" "C:/Users/dev/virtual-surv-IT/scripts/engagement_state.py" init',
+    '"C:\\Python313\\python.exe" "C:\\Users\\d\\virtual-surv-IT\\scripts\\engagement_state.py" init',
+    "C:/Python313/python.exe C:/plug/scripts/render_html.py report.md",
+    "/usr/bin/python3 /opt/team/scripts/check_artifacts.py --fix",
+    "/usr/bin/python3.12 /opt/team/scripts/engage_probe.py",
+    "'/opt/py/bin/python' '/opt/team/scripts/validate_rtm.py'",
+]
+
+
+@pytest.mark.parametrize("command", _ABS_INTERPRETER_CALLS)
+def test_a_team_script_run_by_an_absolute_interpreter_is_allowed(command):
+    assert _allowed(command), (
+        "the team's own tooling must run consent-free however the interpreter is spelled"
+    )
+
+
+# The security property does NOT live in the interpreter token - it lives in the script side:
+# an allow-listed basename sitting directly inside a `scripts/` directory. Widening which
+# interpreters are recognised must not widen which SCRIPTS are trusted, so each of these
+# pairs the newly-accepted interpreter form with a script that has no business running.
+_STILL_BLOCKED = [
+    '"C:/Python313/python.exe" "C:/tmp/evil.py"',
+    '"C:/Python313/python.exe" "C:/tmp/scripts/evil.py"',
+    "/usr/bin/python3 /opt/team/scripts/evil.py",
+    "/usr/bin/python3 /tmp/engagement_state.py",
+    '"C:/Python313/python.exe" -m pytest',
+    "/usr/bin/python3 -c 'import os; os.system(\"rm -rf /\")'",
+]
+
+
+@pytest.mark.parametrize("command", _STILL_BLOCKED)
+def test_a_path_interpreter_does_not_launder_an_untrusted_script(command):
+    assert not _allowed(command), (
+        "the interpreter was never the trust boundary; the script basename is"
+    )
+
+
+def test_the_report_case_end_to_end():
+    """The command shape from the 2026-08-26 report (title paraphrased to a synthetic
+    one), including the detail that made it confusing to diagnose: it was NOT blocked
+    for looking like Python execution.
+
+    `--title "...against source code"` matched the `\\bsource\\s+\\S+` exec pattern - the
+    shell `source` builtin - inside a quoted argument. Once _TEAM_ALLOW matches the segment
+    the exec check is never reached, so allow-listing the team's own front door fixes the
+    reported symptom whatever the arguments happen to contain.
+
+    2026-09-13 (236d2cf): the `source` pattern is now anchored to command position, so the
+    prose no longer trips the exec check at all. The first assertion records that
+    improvement; the second still proves the allow-list would win even if it did."""
+    segment = (
+        '"C:/Python313/python.exe" "C:/Users/dev/virtual-surv-IT/scripts/engagement_state.py" '
+        'init --title "Adversarial review of the alert scoring module '
+        'against source code" --slug eng-001 --team-version "v0.37.0"'
+    )
+    assert not STAGED._EXEC_RE.search(segment), (
+        "prose inside a quoted --title must not read as a shell `source` (anchored in 236d2cf)"
+    )
+    assert _allowed(segment), "so the allow-list must match first"
+
+
+def test_widening_the_interpreter_did_not_touch_the_exec_patterns():
+    """_PY_ANY is for the allow-list only. If it ever leaks into _EXEC_PATTERNS the change
+    stops being additive, and this file's own 'nothing else loosened' guarantee is void."""
+    missing = [p for p in LIVE._EXEC_PATTERNS if p not in STAGED._EXEC_PATTERNS]
+    assert not [p for p in missing if _ANCHORED_2026_09_13.get(p) not in STAGED._EXEC_PATTERNS]
+    assert not any("_PY_ANY" in p for p in STAGED._EXEC_PATTERNS)
+
+
+# ------------------------------------------- 2026-09-13 framework review, step 3.4 (pin)
+_COMMAND_ANCHORED = re.compile(r"^(?:\^|\(\?<!|\(\^\|\\s\)|\(\?:\^)")
+
+
+def test_unanchored_exec_pattern_count_is_pinned():
+    """A report, not a rewrite. 21 of the 35 execution patterns start with a bare `\\b` rather
+    than a command-position anchor; every one of those names an interpreter with a flag
+    form (`-m`, `-c`, `<<`, `<`, `.py`) or a runner word that is not an English word or a
+    filename stem, so none has matched prose in the recorded incidents. The count is pinned
+    so a NEW bare-`\\b` alternative is a deliberate choice, made here, not a drift: `make`
+    (0.4), `source` (236d2cf) and tox/jest/mvn/gradle/java (step 3.4) were all bare once."""
+    unanchored = [p for p in STAGED._EXEC_PATTERNS if not _COMMAND_ANCHORED.match(p)]
+    assert len(unanchored) == 21, (
+        "the set of command-unanchored exec patterns changed - anchor the new one to command "
+        "position (see _ANCHORED_2026_09_13) or re-pin here with the reason: "
+        + "; ".join(unanchored)
+    )

@@ -67,7 +67,7 @@ All thresholds live in `SpoofingThresholds`; none are hard-coded inline (§4).
 | `max_spoof_lifetime_ms` | 2000 | Genuine resting liquidity persists; spoofs are pulled fast | 2026-06-18 |
 | `max_fill_ratio` | 0.10 | Non-bona-fide orders are not meant to trade | 2026-06-18 |
 | `opposite_exec_window_ms` | 3000 | Benefiting execution must be close in time to the spoof | 2026-06-18 |
-| `min_orders_for_baseline` | 4 | Minimum **genuine** orders for a robust trader-level median; below this, sizing falls back to the instrument's genuine median | 2026-06-18 (gate); 2026-06-29 (now applied to the genuine subset) |
+| `min_orders_for_baseline` | 4 | Minimum **genuine** orders for a stable trader-level median; below this, sizing falls back to the instrument's genuine median | 2026-06-18 (gate); 2026-06-29 (now applied to the genuine subset) |
 
 Thresholds are injectable so `data-analyst` can recalibrate and evidence the
 volume/coverage trade-off without touching detection logic.
@@ -103,6 +103,14 @@ volume/coverage trade-off without touching detection logic.
 | Pure spoofer (W1 regression) | all spoof-shaped + another trader's genuine flow | flagged via the instrument-median fallback |
 | No genuine baseline (limitation) | all spoof-shaped, none genuine market-wide | no alert (cannot size "outsized") |
 | Same-ms lifecycle | FILL listed before its NEW at the same ms | fill applied, not dropped |
+
+**"Why did this NOT alert?"** - every non-fire outcome above can be traced mechanically:
+`python -m scripts.explain_rule --file <orders.jsonl>` (or `--generator benign --seed N`)
+emits the per-condition truth table, the first failing condition in the rule's own
+evaluation order, and a distance-to-threshold counterfactual per failing numeric condition
+("would alert at large_qty_multiple <= 3.2"). `calibrate_spoofing --near-miss` narrates
+any FN the same way. Both are allow-listed team tooling (consent-free, §7) and the
+mechanical backbone of `/why-no-alert` stages (c) and (d).
 
 ## 6. Running this scenario
 

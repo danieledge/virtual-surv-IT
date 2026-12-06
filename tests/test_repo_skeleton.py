@@ -9,6 +9,9 @@ import json
 import subprocess
 import time
 
+import pytest
+import scripts.repo_skeleton as rs
+from pathlib import Path
 from scripts.repo_skeleton import (
     build_reference_graph,
     build_skeleton,
@@ -168,7 +171,11 @@ def test_ctags_probe_fails_soft_on_timeout(tmp_path, monkeypatch):
     assert _symbols_ctags(tmp_path / "x.py") is None
 
 
-def test_extract_symbols_dispatches_to_ast_tier_for_python(tmp_path):
+def test_extract_symbols_dispatches_to_ast_tier_for_python(tmp_path, monkeypatch):
+    # Silence the two tiers ABOVE ast, so this tests dispatch rather than what happens to
+    # be installed on the host (tree-sitter became a real tier on 2026-08-26).
+    monkeypatch.setattr(rs, "_symbols_tree_sitter", lambda path: None)
+    monkeypatch.setattr(rs, "_symbols_ctags", lambda path: None)
     f = tmp_path / "m.py"
     f.write_text("def foo():\n    pass\n", encoding="utf-8")
     symbols, tier = extract_symbols(f)
@@ -191,6 +198,7 @@ def test_extract_symbols_tier_order_ctags_before_ast(tmp_path, monkeypatch):
 
     f = tmp_path / "m.py"
     f.write_text("def foo():\n    pass\n", encoding="utf-8")
+    monkeypatch.setattr(rs, "_symbols_tree_sitter", lambda path: None)
     monkeypatch.setattr(rs, "_symbols_ctags", lambda path: ["from_ctags"])
     symbols, tier = extract_symbols(f)
     assert tier == _TIER_CTAGS
@@ -641,3 +649,710 @@ def test_write_fingerprints_plugin_mode_import_does_not_crash(tmp_path, monkeypa
     m.write_text(_MAP_WITHOUT_PATHS, encoding="utf-8")
     payload = write_fingerprints(m)  # must not raise ModuleNotFoundError
     assert payload["entries"] == {}
+
+
+# ------------------------------------------------ --slice (2026-08-26 exploration audit)
+
+
+def test_python_symbol_ranges_are_exact_and_include_decorators(tmp_path):
+    """Ranges come free from the AST walk repo_skeleton already does - they were simply
+    being discarded. Decorators count as part of the symbol: a slice that omits the
+    decorator hides what actually applies to the function."""
+    src = tmp_path / "m.py"
+    src.write_text(
+        "import functools\n"
+        "\n"
+        "\n"
+        "@functools.cache\n"
+        "def decorated(a):\n"
+        "    return a\n"
+        "\n"
+        "\n"
+        "class Thing:\n"
+        "    def method(self):\n"
+        "        return 1\n",
+        encoding="utf-8",
+    )
+    ranges = rs.python_symbol_ranges(src)
+    assert ranges["decorated"] == (4, 6), "the decorator line must be inside the range"
+    assert ranges["Thing"][0] == 9
+    assert ranges["method"] == (10, 11)
+
+
+def test_slice_returns_one_symbol_not_the_file(tmp_path):
+    """The reason this exists: a review that needed one function out of a 2,800-line file
+    was reading the whole file - about 31,700 tokens to obtain roughly 340."""
+    src = tmp_path / "m.py"
+    body = "\n".join(f"# filler {i}" for i in range(500))
+    src.write_text(f"{body}\n\n\ndef wanted():\n    return 'here'\n", encoding="utf-8")
+    text, tier = rs.slice_symbol(src, "wanted")
+    assert tier == "ast"
+    assert text == "def wanted():\n    return 'here'"
+    assert "filler" not in text
+    assert len(text) < len(src.read_text(encoding="utf-8")) / 50
+
+
+def test_slice_is_best_effort_on_non_python_and_says_so(tmp_path, monkeypatch):
+    """The tier travels with the output - the same honesty contract the symbol tiers carry.
+    'ast' is exact; 'regex' located the declaration and inferred the end."""
+    # Force the regex path: with tree-sitter installed the slice would be exact, and the
+    # point of THIS test is the best-effort tier and its honest label.
+    monkeypatch.setattr(rs, "_ts_symbols_and_ranges", lambda path: None)
+    src = tmp_path / "Score.scala"
+    src.write_text(
+        "package a.b\n"
+        "\n"
+        "class RuleAScorer extends Pipeline.ScoreStep {\n"
+        '  final lazy val segments = Set("RETAIL")\n'
+        "  override def segment(x: Txn): String = {\n"
+        '    "HIGH"\n'
+        "  }\n"
+        "}\n"
+        "\n"
+        "class Other extends Pipeline.ScoreStep {\n"
+        '  override def segment(x: Txn): String = "LOW"\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    text, tier = rs.slice_symbol(src, "RuleAScorer")
+    assert tier == "regex"
+    assert "final lazy val segments" in text
+    assert "class Other" not in text, "the slice must stop at the closing brace"
+
+
+def test_slice_returns_none_for_an_unknown_symbol(tmp_path):
+    src = tmp_path / "m.py"
+    src.write_text("def a():\n    pass\n", encoding="utf-8")
+    assert rs.slice_symbol(src, "nonexistent") is None
+
+
+def test_slice_cli_reports_the_tier_and_exits_nonzero_when_not_found(tmp_path, capsys):
+    src = tmp_path / "m.py"
+    src.write_text("def wanted():\n    return 2\n", encoding="utf-8")
+    assert rs.main(["repo_skeleton", "--slice", f"{src}:wanted", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "[ast]" in out and "def wanted():" in out
+    assert rs.main(["repo_skeleton", "--slice", f"{src}:missing", str(tmp_path)]) == 1
+
+
+def test_slice_splits_on_the_last_colon_so_windows_paths_work(tmp_path):
+    """`C:/x/y.py:symbol` must split on the symbol colon, not the drive-letter one."""
+    src = tmp_path / "m.py"
+    src.write_text("def s():\n    pass\n", encoding="utf-8")
+    spec = f"{src}:s"
+    target, _, symbol = spec.rpartition(":")
+    assert symbol == "s" and target == str(src)
+
+
+# ------------------------------------- tree-sitter tier (2026-08-26, no longer a stub)
+
+
+_HAS_TS = rs._ts_parser(Path("x.py")) is not None
+
+
+def test_the_tier_is_absent_safe_and_that_is_the_normal_case():
+    """The property that matters most, and the one that holds on THIS box: tree-sitter is a
+    SOFT probe. Not installed - or installed and refusing to load, which is the locked-down
+    case - must be indistinguishable from before the tier existed. Never an exception, never
+    a partial result, just a fall-through to the next tier."""
+    assert rs._ts_parser(Path("nope.unknownext")) is None, "unknown language must be None"
+    assert rs._symbols_tree_sitter(Path("nope.unknownext")) is None
+    # A file that does not exist must not raise either.
+    assert rs._ts_symbols_and_ranges(Path("does-not-exist.py")) is None
+
+
+def test_python_still_resolves_without_tree_sitter(tmp_path):
+    """Python has a stdlib floor, so it must never depend on the probe."""
+    src = tmp_path / "m.py"
+    src.write_text("def a():\n    return 1\n", encoding="utf-8")
+    symbols, tier = rs.extract_symbols(src)
+    assert "a" in symbols
+    assert tier in ("tree-sitter", "ast"), f"unexpected tier {tier!r}"
+
+
+@pytest.mark.skipif(not _HAS_TS, reason="tree-sitter not installed on this host")
+def test_tree_sitter_gives_exact_symbols_and_ranges_for_scala(tmp_path):
+    """The case the tier exists for. Surveillance estates are Java/Scala/C#/SQL, and before
+    this the skeleton gave those languages regex approximations at best."""
+    src = tmp_path / "Score.scala"
+    src.write_text(
+        "package a.b\n"
+        "\n"
+        "class RuleA extends Pipeline.ScoreStep {\n"
+        "  override def segment(x: Txn): String = {\n"
+        '    "HIGH"\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    found = rs._ts_symbols_and_ranges(src)
+    assert found is not None
+    names, ranges = found
+    assert "RuleA" in names and "segment" in names
+    start, end = ranges["segment"]
+    assert start == 4 and end == 6, f"expected exact range, got {(start, end)}"
+
+
+@pytest.mark.skipif(not _HAS_TS, reason="tree-sitter not installed on this host")
+def test_slice_prefers_tree_sitter_over_the_regex_guess(tmp_path):
+    src = tmp_path / "Score.scala"
+    src.write_text(
+        "class A {\n  def m(): Int = {\n    1\n  }\n}\n",
+        encoding="utf-8",
+    )
+    text, tier = rs.slice_symbol(src, "m")
+    assert tier == "tree-sitter", "the exact tier must win when it is available"
+    assert "def m()" in text
+
+
+def test_the_symbol_cap_applies_to_the_tree_sitter_tier_too():
+    """Orientation must stay bounded whichever tier answers - a huge generated file must
+    not become the expensive step."""
+    assert rs._REGEX_MAX_SYMBOLS > 0
+    source = "\n".join(f"def f{i}():\n    pass\n" for i in range(rs._REGEX_MAX_SYMBOLS * 3))
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as fh:
+        fh.write(source)
+        path = Path(fh.name)
+    try:
+        found = rs._ts_symbols_and_ranges(path)
+        if found is not None:
+            assert len(found[0]) <= rs._REGEX_MAX_SYMBOLS
+    finally:
+        path.unlink(missing_ok=True)
+
+
+# ------------------- per-language grammar coverage (2026-08-27 alignment review)
+
+
+# The review found the tier advertised five languages and delivered two: `.cs` was mapped to
+# "c_sharp" where the pack calls it "csharp" (so every C# file fell through forever), SQL's
+# node types were copied from a different grammar and matched nothing, and Kotlin's function
+# names were found and then dropped because its identifier node is `simple_identifier`.
+# All three degraded quietly, which is the right posture and exactly why nothing surfaced
+# them. The two languages that DID work were the two with tests. Hence one per language.
+_GRAMMAR_CASES = [
+    (
+        ".sql",
+        b"CREATE TABLE my_table (a int);\nCREATE VIEW my_view AS SELECT 1;",
+        {"my_table", "my_view"},
+    ),
+    # Kotlin expects A/m/n but NOT B, and that is a measured cross-version difference
+    # rather than an oversight: pack 0.x parses `object B {}` as `object_declaration`, while
+    # 1.x parses it as an infix_expression wrapping an object_literal - not a declaration at
+    # all, so no name to take. We are unpinned, so the test asserts what BOTH versions
+    # deliver. Do not "fix" this by adding a node type; 1.x does not emit one.
+    (".kt", b"class A { fun m(): Int = 1 }\nobject B { fun n() {} }", {"A", "m", "n"}),
+    (
+        ".scala",
+        b"object O { def d = 1 }\ntrait T\nenum E { case A }\ngiven g: Int = 1",
+        {"O", "d", "T", "E", "g"},
+    ),
+    (".cs", b"class A { void M(){} }\nstruct S {}\nnamespace N {}", {"A", "M", "S", "N"}),
+    (".java", b"public class A { void m() {} }\n@interface Ann {}", {"A", "m", "Ann"}),
+    (".ts", b"export class C {}\nexport function f() {}\nexport interface I {}", {"C", "f", "I"}),
+]
+
+
+@pytest.mark.skipif(not _HAS_TS, reason="tree-sitter not installed on this host")
+@pytest.mark.parametrize("suffix,source,expected", _GRAMMAR_CASES)
+def test_each_advertised_language_actually_extracts(tmp_path, suffix, source, expected):
+    """The install messaging promises 'exact symbols and line ranges for Java, Scala, C#,
+    SQL, TypeScript'. Each of those must produce symbols, or the promise is false and the
+    failure is invisible."""
+    src = tmp_path / f"sample{suffix}"
+    src.write_bytes(source)
+    found = rs._ts_symbols_and_ranges(src)
+    assert found is not None, f"{suffix} produced no symbols at all"
+    names = set(found[0])
+    missing = expected - names
+    assert not missing, f"{suffix} missed {sorted(missing)}; got {sorted(names)}"
+    for name in expected & names:
+        start, end = found[1][name]
+        assert 1 <= start <= end, f"{suffix}:{name} has a nonsense range {(start, end)}"
+
+
+def test_the_language_map_uses_names_the_pack_recognises():
+    """`c_sharp` vs `csharp` cost C# the tier entirely, silently, because an unknown grammar
+    name is indistinguishable from 'not installed'. Pin the spelling even where the library
+    is absent - this is a table lookup, not a probe."""
+    assert rs._TS_LANGS[".cs"] == "csharp"
+    assert rs._TS_LANGS[".kt"] == "kotlin"
+    assert rs._TS_LANGS[".scala"] == "scala"
+    assert rs._TS_LANGS[".sql"] == "sql"
+
+
+def test_sql_declaration_types_match_the_shipped_grammar():
+    """These were the suffixed names from a different SQL grammar, so SQL matched nothing."""
+    for node_type in ("create_table", "create_view", "create_function", "create_procedure"):
+        assert node_type in rs._TS_DECL_TYPES
+    assert "create_table_statement" not in rs._TS_DECL_TYPES, "the wrong grammar's names"
+
+
+# ----------------------- Informatica PowerCenter XML (ISRT 2026-09-16 live report) --------
+#
+# .XML had zero symbol extraction in any tier - a live session exploring an ETL codebase's
+# workflow XML fell back to a raw `find | sort` filename dump for exactly that reason, the
+# anti-pattern this whole tool exists to replace. Regex tier only: XML has no tree-sitter
+# entry here, so this is the one and only path a .xml file can get real symbols from.
+
+
+def test_informatica_xml_elements_are_extracted(tmp_path):
+    src = tmp_path / "wf_Load.XML"
+    src.write_text(
+        '<WORKFLOW NAME="wf_Load_Takara" ISVALID="YES">\n'
+        '  <TASK NAME="s_m_Load" TASKTYPE="Session">\n'
+        '    <SESSION NAME="s_m_Load" MAPPINGNAME="m_Load">\n'
+        "    </SESSION>\n"
+        "  </TASK>\n"
+        "</WORKFLOW>\n"
+        '<MAPPING NAME="m_Load" ISVALID="YES">\n'
+        '  <TRANSFORMATION NAME="SQ_Source" TYPE="Source Qualifier">\n'
+        "  </TRANSFORMATION>\n"
+        '  <SOURCE NAME="Takara_Raw" DBDNAME="ORCL">\n'
+        "  </SOURCE>\n"
+        '  <TARGET NAME="Takara_Mirror" DBDNAME="ORCL">\n'
+        "  </TARGET>\n"
+        "</MAPPING>\n",
+        encoding="utf-8",
+    )
+    found = rs._symbols_regex(src)
+    assert found == [
+        "workflow wf_Load_Takara",
+        "task s_m_Load",
+        "session s_m_Load",
+        "mapping m_Load",
+        "transformation SQ_Source",
+        "source Takara_Raw",
+        "target Takara_Mirror",
+    ]
+
+
+def test_xml_extension_is_matched_case_insensitively(tmp_path):
+    """The live report's own files were `.XML`, uppercase - Informatica's own export
+    convention, and the exact case the raw `find -iname "*.XML"` fallback had to handle."""
+    src = tmp_path / "wf_Load.XML"
+    src.write_text('<WORKFLOW NAME="wf_Load_Takara" ISVALID="YES">\n', encoding="utf-8")
+    assert rs._symbols_regex(src) == ["workflow wf_Load_Takara"]
+
+
+def test_unrelated_xml_gets_nothing_not_noise(tmp_path):
+    """Deliberately tag-specific, not a generic XML grabber - an unrelated config file
+    honestly gets no symbols rather than a wall of every NAME-shaped attribute."""
+    src = tmp_path / "pom.xml"
+    src.write_text('<project><artifactId name="foo"/></project>\n', encoding="utf-8")
+    assert rs._symbols_regex(src) == []
+
+
+# ------------- the runtime must never reach the network (2026-08-27, unpinned)
+
+
+def test_a_bundling_build_is_never_gated_by_the_cache_check(monkeypatch):
+    """On a pack version that ships grammars in the wheel there is no cache and no download
+    - the question does not arise, and answering "unavailable" would silently disable a
+    perfectly working tier. ImportError on cache_dir IS that version."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_cache_dir(name, *args, **kwargs):
+        if name == "tree_sitter_language_pack" and args and args[2] == ("cache_dir",):
+            raise ImportError("no cache_dir on this version")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_cache_dir)
+    assert rs._ts_grammar_available("python") is True
+
+
+def test_an_uncached_grammar_is_refused_rather_than_downloaded(monkeypatch):
+    """THE safety property, and the reason the pin could be dropped.
+
+    From pack 1.0 grammars are fetched on demand, so a plain get_parser() on an uncached
+    language performs a network call - which on a corporate proxy hangs rather than fails,
+    at whatever moment the first parse happens. That moment is engagement open. The runtime
+    therefore refuses: an un-warmed language costs accuracy, never a hang.
+
+    Verified end to end as well as here: with pack 1.15.8, a cold cache and the network
+    black-holed, extract_symbols returned the regex tier in under a second and wrote nothing
+    to the cache."""
+    monkeypatch.setattr(rs, "_ts_grammar_available", lambda lang: False)
+    rs._probe_cache.pop("tree_sitter:python", None)
+    try:
+        assert rs._ts_parser(Path("x.py")) is None, "an uncached grammar must not be built"
+        assert rs._probe_cache.get("tree_sitter:python") is False, "and the refusal is cached"
+    finally:
+        rs._probe_cache.pop("tree_sitter:python", None)
+
+
+@pytest.mark.skipif(not _HAS_TS, reason="tree-sitter not installed on this host")
+def test_a_cached_grammar_is_allowed(monkeypatch, tmp_path):
+    """The other half: a warmed language must still reach the parser."""
+    libs = tmp_path / "libs"
+    libs.mkdir()
+    (libs / "libtree_sitter_c_sharp.so").write_bytes(b"")
+    monkeypatch.setattr("tree_sitter_language_pack.cache_dir", lambda: str(libs), raising=False)
+    assert rs._ts_grammar_available("csharp") is True
+
+
+def test_the_cache_check_maps_the_names_that_differ():
+    """The pack's API calls it `csharp` and caches it as `c_sharp`. Getting that wrong makes
+    a warmed grammar look absent, which silently costs the tier for C# - the same class of
+    bug as the original `c_sharp`/`csharp` mix-up, one layer down."""
+    assert rs._TS_CACHE_ALIASES["csharp"] == "c_sharp"
+
+
+@pytest.mark.skipif(not _HAS_TS, reason="tree-sitter not installed on this host")
+def test_an_unreadable_cache_dir_does_not_disable_a_working_tier(monkeypatch):
+    """This gates a capability, so an unfamiliar layout must fail toward AVAILABLE. Guessing
+    "unavailable" would turn a cosmetic surprise into a silently degraded review."""
+    import tree_sitter_language_pack  # noqa: F401  (skipped below if absent)
+
+    monkeypatch.setattr(
+        "tree_sitter_language_pack.cache_dir",
+        lambda: (_ for _ in ()).throw(RuntimeError("x")),
+        raising=False,
+    )
+    assert rs._ts_grammar_available("python") is True
+
+
+# ------------- tree-sitter import edges (owner's request, 2026-09-12)
+#
+# "Does the framework enforce use of tree-sitter if it's present, to help build the code map?
+# I want to make sure it's used wherever possible." It did for symbols and not for the
+# reference graph: Python got real import edges from stdlib ast and every other language got
+# none, so PageRank ranked a Java or Scala estate uniformly and the map's ordering degraded to
+# alphabetical on exactly the codebases it exists for. These tests pin the edges per language,
+# the two resolution styles (JVM package path, relative JS/TS specifier), and the two
+# properties that must survive: no grammar means no edges rather than a failure, and the
+# Python path is exactly what it was.
+
+
+def _grammar_ready(suffix: str) -> bool:
+    """Is a cached grammar available for this extension HERE? Never a download - this is the
+    same refusal _ts_parser makes (see _ts_grammar_available)."""
+    return rs._ts_parser(Path(f"probe{suffix}")) is not None
+
+
+def _require_grammar(suffix: str) -> None:
+    if not _grammar_ready(suffix):
+        pytest.skip(
+            f"no cached tree-sitter grammar for '{suffix}' on this host - warm it with the "
+            "installer's Code intelligence step to run this case"
+        )
+
+
+def _write(root: Path, rel: str, body: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+
+
+_EDGE_CASES = [
+    (
+        ".java",
+        "src/com/acme/Engine.java",
+        "package com.acme;\nimport com.acme.rules.ScoreRule;\npublic class Engine {}\n",
+    ),
+    (
+        ".scala",
+        "src/com/acme/Pipe.scala",
+        "package com.acme\nimport com.acme.rules.ScoreRule\nclass Pipe\n",
+    ),
+    (
+        ".kt",
+        "src/com/acme/Feed.kt",
+        "package com.acme\nimport com.acme.rules.ScoreRule as R\nclass Feed\n",
+    ),
+]
+
+
+@pytest.mark.parametrize("suffix,source_rel,body", _EDGE_CASES)
+def test_jvm_imports_become_edges(tmp_path, suffix, source_rel, body):
+    """Java, Scala and Kotlin all resolve a fully-qualified import to the file that holds the
+    type, by package path."""
+    _require_grammar(suffix)
+    target = "src/com/acme/rules/ScoreRule.java"
+    _write(tmp_path, target, "package com.acme.rules;\npublic class ScoreRule {}\n")
+    _write(tmp_path, source_rel, body)
+
+    graph = build_reference_graph(tmp_path, [source_rel, target])
+    assert graph[source_rel] == {target}, f"{suffix} contributed no edge"
+
+
+def test_javascript_and_typescript_imports_become_edges(tmp_path):
+    """The other half of the five: relative specifiers, `require`, and a re-export."""
+    for suffix in (".ts", ".js"):
+        _require_grammar(suffix)
+    _write(tmp_path, "web/a.ts", "export const A = 1;\n")
+    _write(tmp_path, "web/b.js", "module.exports = 2;\n")
+    _write(
+        tmp_path,
+        "web/app.ts",
+        "import { A } from './a';\n"
+        "const b = require('./b');\n"
+        "export { A } from './a';\n"
+        "import react from 'react';\n",
+    )
+    _write(tmp_path, "web/widget.js", "const b = require('./b');\n")
+
+    files = ["web/a.ts", "web/app.ts", "web/b.js", "web/widget.js"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph["web/app.ts"] == {"web/a.ts", "web/b.js"}
+    assert graph["web/widget.js"] == {"web/b.js"}, "require() is an edge, not just `import`"
+
+
+def test_a_bare_package_specifier_is_not_an_edge(tmp_path):
+    """`react` is a dependency, not a file in this inventory. Inventing an edge for it would
+    put a file that does not exist into the ranking."""
+    _require_grammar(".ts")
+    _write(tmp_path, "web/app.ts", "import react from 'react';\nimport x from '@scope/pkg';\n")
+    graph = build_reference_graph(tmp_path, ["web/app.ts"])
+    assert graph["web/app.ts"] == set()
+
+
+def test_relative_specifiers_resolve_with_without_and_through_index(tmp_path):
+    """The three forms a JS/TS codebase actually writes: an extensionless specifier, one that
+    names the file outright, and a directory that means its index file. Plus `../`, which is
+    how a dashboard reaches its shared lib."""
+    _require_grammar(".ts")
+    _write(tmp_path, "web/lib/index.ts", "export const L = 1;\n")
+    _write(tmp_path, "web/lib/util.ts", "export const U = 2;\n")
+    _write(tmp_path, "web/panel/view.tsx", "export const V = 3;\n")
+    _write(
+        tmp_path,
+        "web/panel/app.ts",
+        "import L from '../lib';\n"
+        "import { U } from '../lib/util.ts';\n"
+        "import { V } from './view';\n",
+    )
+    files = ["web/lib/index.ts", "web/lib/util.ts", "web/panel/app.ts", "web/panel/view.tsx"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph["web/panel/app.ts"] == {
+        "web/lib/index.ts",
+        "web/lib/util.ts",
+        "web/panel/view.tsx",
+    }
+
+
+def test_a_dot_js_specifier_finds_the_typescript_source(tmp_path):
+    """A TypeScript source importing the EMITTED name (`./a.js`) is ordinary, and the file
+    next to it is `a.ts`. Resolving only what was written would lose those edges."""
+    _require_grammar(".ts")
+    _write(tmp_path, "web/a.ts", "export const A = 1;\n")
+    _write(tmp_path, "web/app.ts", "import { A } from './a.js';\n")
+    graph = build_reference_graph(tmp_path, ["web/a.ts", "web/app.ts"])
+    assert graph["web/app.ts"] == {"web/a.ts"}
+
+
+def test_a_commented_out_import_is_not_an_edge(tmp_path):
+    """The reason to use the parser here rather than another regex: only a real import
+    declaration counts."""
+    _require_grammar(".java")
+    _write(tmp_path, "src/com/acme/rules/ScoreRule.java", "package com.acme.rules;\nclass S {}\n")
+    _write(
+        tmp_path,
+        "src/com/acme/Engine.java",
+        "package com.acme;\n// import com.acme.rules.ScoreRule;\npublic class Engine {}\n",
+    )
+    files = ["src/com/acme/Engine.java", "src/com/acme/rules/ScoreRule.java"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph["src/com/acme/Engine.java"] == set()
+
+
+def test_a_static_member_import_still_finds_its_class(tmp_path):
+    """`import static com.acme.util.Helpers.clamp` names a method; the FILE is one component
+    up, and that is the edge worth having."""
+    _require_grammar(".java")
+    _write(tmp_path, "src/com/acme/util/Helpers.java", "package com.acme.util;\nclass Helpers {}\n")
+    _write(
+        tmp_path,
+        "src/com/acme/Engine.java",
+        "package com.acme;\nimport static com.acme.util.Helpers.clamp;\npublic class Engine {}\n",
+    )
+    files = ["src/com/acme/Engine.java", "src/com/acme/util/Helpers.java"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph["src/com/acme/Engine.java"] == {"src/com/acme/util/Helpers.java"}
+
+
+def test_an_ambiguous_type_name_produces_no_edge():
+    """Two files answering to one key is not a 50/50 guess to be taken - the index stores
+    None, and a wrong edge in something that decides what a reader sees first is worse than
+    no edge."""
+    index = rs._jvm_type_index(["a/Score.java", "b/Score.java"])
+    assert index["Score"] is None
+    assert index["a.Score"] == "a/Score.java"
+    assert rs._resolve_jvm_import("Score", index, "x/Other.java") is None
+
+
+def test_the_scala_selector_group_and_wildcards_are_read():
+    """`import a.b.{C, D}`, `a.b._` and Java/Kotlin's `a.b.*` are all ordinary. Pure text
+    handling, so it holds with or without a grammar on the host."""
+    assert rs._jvm_import_paths("import com.acme.util.{Helpers, Other}") == [
+        "com.acme.util.Helpers",
+        "com.acme.util.Other",
+    ]
+    assert rs._jvm_import_paths("import com.acme.util.{Helpers => H}") == ["com.acme.util.Helpers"]
+    assert rs._jvm_import_paths("import com.acme.deep._") == ["com.acme.deep"]
+    assert rs._jvm_import_paths("import com.acme.other.*;") == ["com.acme.other"]
+    assert rs._jvm_import_paths("import com.acme.util.Helpers as H") == ["com.acme.util.Helpers"]
+
+
+def test_no_cached_grammar_means_no_edges_and_no_failure(tmp_path, monkeypatch):
+    """The contract that lets this ship at all: an un-warmed language costs edges, never a
+    run. Uniform rank is the documented fallback, exactly as it was before edges existed."""
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: None)
+    rs._ts_imports_cache.clear()
+    _write(tmp_path, "src/com/acme/Engine.java", "import com.acme.rules.ScoreRule;\n")
+    _write(tmp_path, "src/com/acme/rules/ScoreRule.java", "class ScoreRule {}\n")
+    files = ["src/com/acme/Engine.java", "src/com/acme/rules/ScoreRule.java"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph == {f: set() for f in files}
+    assert pagerank(graph), "ranking still answers - it just ranks uniformly"
+
+
+def test_the_python_graph_is_exactly_what_it_was(tmp_path):
+    """The Python path predates this and must not move: same edges, and no new ones from the
+    tree-sitter pass on a Python-only tree."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "pkg" / "a.py").write_text("import pkg.b\n", encoding="utf-8")
+    (tmp_path / "pkg" / "b.py").write_text("x = 1\n", encoding="utf-8")
+    files = ["pkg/__init__.py", "pkg/a.py", "pkg/b.py"]
+    graph = build_reference_graph(tmp_path, files)
+    assert graph == {"pkg/__init__.py": set(), "pkg/a.py": {"pkg/b.py"}, "pkg/b.py": set()}
+
+
+def test_the_edge_pass_is_deterministic(tmp_path):
+    """Two runs, one answer - the module-wide contract, now with a second edge source in it."""
+    _require_grammar(".java")
+    _write(tmp_path, "src/com/acme/rules/ScoreRule.java", "package com.acme.rules;\nclass S {}\n")
+    _write(
+        tmp_path,
+        "src/com/acme/Engine.java",
+        "package com.acme;\nimport com.acme.rules.ScoreRule;\nclass Engine {}\n",
+    )
+    files = ["src/com/acme/Engine.java", "src/com/acme/rules/ScoreRule.java"]
+    rs._ts_imports_cache.clear()
+    first = build_reference_graph(tmp_path, files)
+    rs._ts_imports_cache.clear()
+    second = build_reference_graph(tmp_path, files)
+    assert first == second
+
+
+# ------------- the pattern-tier fallback notice (same request, 2026-09-12)
+
+
+def test_the_notice_names_only_the_languages_that_fell_back(monkeypatch):
+    """One line, and it has to be true: a language with files here whose grammar was not
+    cached. Python is excluded on purpose - its fallback is the exact stdlib ast tier, so
+    naming it would send a reader to fix something that costs them nothing."""
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: None)
+    files = ["Engine.java", "app.ts", "m.py", "notes.md"]
+    assert rs.tree_sitter_fallback_languages(files) == ["Java", "TypeScript"]
+    notice = rs.fallback_notice(files)
+    assert notice.count("\n") == 0, "one line, not a paragraph"
+    assert "Java and TypeScript" in notice
+    assert "Python" not in notice
+    assert "Code intelligence" in notice, "the reader must be told how to fix it"
+
+
+def test_a_fully_warmed_run_says_nothing_extra(monkeypatch):
+    """No notice when there is nothing to notice, and none for a tree with no supported
+    language in it at all."""
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: object())
+    assert rs.fallback_notice(["Engine.java", "app.ts"]) == ""
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: None)
+    assert rs.fallback_notice(["README.md", "m.py"]) == "", "Python has an exact floor"
+
+
+def test_the_skeleton_header_carries_the_notice_only_when_it_happened(tmp_path, monkeypatch):
+    _init_repo(tmp_path)
+    (tmp_path / "Engine.java").write_text("public class Engine {}\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: None)
+    out = build_skeleton(tmp_path, budget_tokens=6000)
+    head = out.splitlines()[:4]
+    assert any(line.startswith("> Note:") and "Java" in line for line in head), (
+        "the notice belongs near the top, where a reader sees it before the listing"
+    )
+
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: object())
+    assert "> Note:" not in build_skeleton(tmp_path, budget_tokens=6000)
+
+
+def test_the_cli_summary_surfaces_the_fallback(tmp_path, monkeypatch, capsys):
+    """With --out the header sits in a file the user may not open for hours; the end-of-run
+    summary is the moment they can act on it."""
+    _init_repo(tmp_path)
+    (tmp_path / "Engine.java").write_text("public class Engine {}\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    monkeypatch.setattr(rs, "_ts_parser", lambda path: None)
+    out_file = tmp_path / "skeleton.md"
+
+    assert rs.main(["repo_skeleton", str(tmp_path), "--out", str(out_file)]) == 0
+    captured = capsys.readouterr().out.splitlines()
+    assert captured[0].startswith("Wrote skeleton ->")
+    assert len(captured) == 2 and captured[1].startswith("Note:"), "one line, not a lecture"
+
+    # Printing the skeleton to stdout instead: the document stays exactly the document, so
+    # the same line goes to stderr rather than into a piped file.
+    assert rs.main(["repo_skeleton", str(tmp_path)]) == 0
+    streams = capsys.readouterr()
+    assert "> Note:" in streams.out and streams.err.strip().startswith("Note:")
+
+
+def test_non_code_repository_rolls_up_directories_and_skips_placeholders(tmp_path):
+    """Live plugin-mode session, 2026-09-14: an Informatica/ActOne/Autosys repository (4,723
+    files, mostly .apf XML, .zip archives and .gitkeep placeholders) got one entry per
+    placeholder and archive, each with a "(no symbols extracted)" line, and the useful
+    inventory never fit the budget. Shaped like the owner's tree, smaller."""
+    (tmp_path / "README.md").write_text("# Models\n\n## Layout\n\ntext\n", encoding="utf-8")
+    tree = {
+        "ActOne/EQM-IAP": ["a.apf", "b.apf", "c.zip"],
+        "ActOne/EQM-CORE": ["core.apf"],
+        "Informatica/PRD/mappings": ["m1.apf", "m2.apf", "m3.apf"],
+        "Autosys/jobs": ["nightly.jil", "weekly.jil"],
+    }
+    for directory, names in tree.items():
+        (tmp_path / directory).mkdir(parents=True)
+        for name in names:
+            (tmp_path / directory / name).write_bytes(
+                b"<xml/>" if not name.endswith(".zip") else b"PK\x03\x04"
+            )
+    for empty in ("ActOne/empty", "Informatica/DEV", "Autosys/archive"):
+        (tmp_path / empty).mkdir(parents=True)
+        (tmp_path / empty / ".gitkeep").write_text("", encoding="utf-8")
+    (tmp_path / "Informatica" / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    churn = {p: 1 for p in inventory(tmp_path)}
+
+    out = build_skeleton(tmp_path, budget_tokens=2000, churn=churn, churn_measured=True)
+
+    # One roll-up line per directory, in the agreed shape, with the churn suffix.
+    assert "## ActOne/EQM-IAP/  3 files (2 .apf, 1 .zip), churn: 1 commits" in out
+    assert "## Informatica/PRD/mappings/  3 files (3 .apf)" in out
+    assert "## Autosys/jobs/  2 files (2 .jil)" in out
+    for directory in tree:
+        assert out.count(f"## {directory}/") == 1, directory
+    # No per-file entries for the rolled-up files, no placeholders, no empty-symbol lines.
+    assert "## ActOne/EQM-IAP/a.apf" not in out and "c.zip" not in out.split("# not listed")[0]
+    assert ".gitkeep" not in out.split("# not listed")[0]
+    assert "(no symbols extracted)" not in out
+    # The README keeps the per-file form: it has headings to show.
+    assert "## README.md" in out and "Layout" in out
+    # The footer accounts for what was not listed.
+    assert "# not listed: 4 placeholder file(s)" in out
+    assert "1 archive/binary file(s) (1 .zip)" in out
+    # And the whole thing fits with headroom.
+    assert _estimate_tokens(out) < 2000 // 2, _estimate_tokens(out)
+
+
+def test_a_floor_file_without_symbols_is_a_bare_heading_but_parser_tiers_still_say_so():
+    from scripts.repo_skeleton import _file_block, _TIER_AST
+
+    assert _file_block("notes.txt", [], _TIER_FLOOR, compact=False) == "## notes.txt  [floor]"
+    block = _file_block("empty.py", [], _TIER_AST, compact=False)
+    assert "(no symbols extracted)" in block

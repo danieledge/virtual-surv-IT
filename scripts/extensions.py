@@ -6,6 +6,26 @@ A working project may carry `docs/team-extensions.md` (template:
 registry (a fenced ```json block) and named integrations. The engage step-0 probe runs
 `show` so the open surfaces the contract; reviewers consult the registry for lens routing.
 
+TWO TIERS (2026-08-27, plan-org-extensions). The project file answers "this repo is
+different"; an ORG file at `~/.config/virt-surv-it/team-extensions.md` (honouring
+XDG_CONFIG_HOME, the same machine-config home as installer.json) answers "this is how our
+organisation works". The owner's case for it: "wouldn't want a user to have to set up a
+standard workflow in every project" - a compliance function with fifteen repositories was
+otherwise authoring the same contract fifteen times, and a standard nobody can apply
+centrally is not a standard.
+
+Resolution is `project > org`, the same precedence chain resolve_preferences already uses -
+but merged PER SECTION, because the sections mean different things:
+  - Standing instructions / Close actions: CONCATENATE, org first. Both apply; an org's
+    Confluence write-up and a project's "copy the pack to the share" are both wanted.
+  - Analyser registry / Integrations: MERGE BY NAME, project wins on collision - which is
+    what lets an org register the corporate scanner once while one project pins its own.
+Every entry carries its ORIGIN through to `show`. An extension whose source is invisible is
+an extension nobody can debug.
+
+Deliberately NOT in the plugin tree: config there is overwritten by the next update, which
+is the one failure mode this location exists to avoid.
+
 SECURITY DESIGN (the reason this script is deliberately dumb):
 - This script NEVER executes a registry command. Tool presence is checked with
   `shutil.which()` on the probe binary name only - no subprocess, ever. A model-writable
@@ -38,6 +58,12 @@ import shutil
 import sys
 from pathlib import Path
 
+# The usage line names the form that works from an installed copy as well as this repo:
+# the module form (`python -m scripts.<name>`) exits 1 outside the repo, and a session
+# that saw it in a usage message repeated it (plugin-mode eval, 2026-09-13).
+_PROG = f"python {__import__('pathlib').Path(__file__).resolve()}"
+
+
 _SECTIONS = ("Standing instructions", "Close actions", "Analyser registry", "Integrations")
 # C9 (2026-08 audit): \n and \r were missing from the blocked set - in an actual shell,
 # a bare newline separates statements exactly like `;` does, so "safe" argv split on
@@ -59,8 +85,189 @@ def _force_utf8_output() -> None:
 
 
 def default_file() -> Path:
+    """This project's extensions contract, resolved through the layout resolver.
+
+    Found by the 2026-09-12 audit (wave 4): this hardcoded `docs/team-extensions.md`, the
+    legacy location, and never asked `vsit_paths.extensions_file()`, so a project on the
+    VSIT layout (`VSIT/config/extensions.md`) had its contract silently ignored. The
+    resolver import is lazy and file-relative for the same reason engagement_state's is:
+    this script also runs standalone from a bare clone."""
     root = os.environ.get("CLAUDE_PROJECT_DIR")
-    return (Path(root) if root else Path.cwd()) / "docs" / "team-extensions.md"
+    project = Path(root) if root else Path.cwd()
+    try:
+        import sys as _sys
+
+        here = Path(__file__).resolve().parent
+        for candidate in (here, here.parent, here.parent / "scripts"):
+            if (candidate / "vsit_paths.py").is_file():
+                if str(candidate) not in _sys.path:
+                    _sys.path.insert(0, str(candidate))
+                break
+        import vsit_paths
+
+        return vsit_paths.extensions_file(project)
+    except Exception:  # noqa: BLE001 - resolver missing or unreadable: legacy location
+        return project / "docs" / "team-extensions.md"
+
+
+# A close action an ORG declares mandatory, written as a leading token on its bullet:
+#     - [required:confluence] Write a Confluence page in space SURV summarising the work.
+# The id is what the engagement records against, so matching is exact rather than fuzzy
+# text comparison - an action whose wording was tidied must not silently stop counting.
+_REQUIRED_RE = re.compile(r"^\s*[-*]\s*\[required:([a-z0-9][a-z0-9_-]{0,31})\]\s*(.+?)\s*$", re.I)
+
+
+def required_close_actions(org_text: str) -> list:
+    """[(id, text)] for close actions the ORG marked required.
+
+    ORG TIER ONLY, and the caller enforces that by passing only the org body. A project
+    must not be able to impose a gate on itself: an engagement inventing its own
+    pass condition is not a control, it is a way to look compliant. The org file is
+    administered by whoever sets the standard; the project file is written by whoever is
+    doing the work, and those are different people for a reason.
+
+    This is the ONE place an extension can add something a close must satisfy. It remains
+    additive in the strict sense - it can only ADD a requirement, never remove or weaken
+    one - and it cannot express anything except "this named action was recorded"."""
+    found: list = []
+    seen: set = set()
+    for line in (org_text or "").splitlines():
+        match = _REQUIRED_RE.match(line)
+        if not match:
+            continue
+        action_id = match.group(1).lower()
+        if action_id in seen:
+            continue
+        seen.add(action_id)
+        found.append((action_id, match.group(2).strip()))
+    return found
+
+
+def org_required_close_actions(org_path: Path | None = None) -> list:
+    """The required actions this machine's org contract declares, or []."""
+    path = org_path if org_path is not None else org_file()
+    try:
+        if not path or not path.is_file():
+            return []
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return required_close_actions(split_sections(text).get("Close actions", ""))
+
+
+def org_file() -> Path:
+    """The ORG-level contract: ~/.config/virt-surv-it/team-extensions.md.
+
+    Same machine-config home as installer.json, honouring XDG_CONFIG_HOME, so this adds a
+    file to a directory that already exists rather than inventing a location."""
+    base = os.environ.get("XDG_CONFIG_HOME")
+    root = Path(base) if base else Path.home() / ".config"
+    return root / "virt-surv-it" / "team-extensions.md"
+
+
+# Sections whose bodies ACCUMULATE across tiers rather than one replacing the other.
+_CONCAT_SECTIONS = ("Standing instructions", "Close actions")
+
+
+def _tag_origin(entries: list, origin: str) -> list:
+    for entry in entries:
+        if isinstance(entry, dict):
+            entry.setdefault("origin", origin)
+    return entries
+
+
+def merge_contracts(org: dict | None, project: dict | None) -> dict:
+    """Resolve org + project into one contract. Project wins where they collide.
+
+    Never raises on a malformed tier: a broken org file must not take a project's own
+    extensions down with it, so each side is used for whatever it could parse. Problems
+    from both tiers are carried through, prefixed with their origin, because a registry
+    entry that was refused should say WHERE it was refused from."""
+    org = org or {"sections": {}, "registry": [], "problems": []}
+    project = project or {"sections": {}, "registry": [], "problems": []}
+
+    sections: dict = {}
+    for name in _SECTIONS:
+        org_body = (org["sections"].get(name) or "").strip()
+        proj_body = (project["sections"].get(name) or "").strip()
+        if name in _CONCAT_SECTIONS and org_body and proj_body:
+            # Org first: the standing rule leads, the project's addition follows. Exact
+            # duplicates are dropped so a project that copied the org file does not
+            # produce every instruction twice.
+            org_lines = org_body.splitlines()
+            seen = {line.strip() for line in org_lines if line.strip()}
+            extra = [ln for ln in proj_body.splitlines() if ln.strip() not in seen]
+            sections[name] = "\n".join(
+                org_lines + ([""] + extra if any(x.strip() for x in extra) else [])
+            )
+        elif proj_body:
+            sections[name] = proj_body
+        elif org_body:
+            sections[name] = org_body
+
+    # S-16 (2026-09-12 audit): entries were keyed straight on `entry.get("name")`, so two
+    # entries with no name (or the same name) collided on one dict key and the later one
+    # silently replaced the earlier. For the ORG tier that meant an org-MANDATED registry
+    # entry could vanish from the merged contract with no error and no log line - and the
+    # thing that made it vanish might be an unrelated project entry that also happened to
+    # lack a name. A dropped entry is now a reported problem, never a silent loss.
+    by_name: dict = {}
+    name_problems: list[str] = []
+    for tier, entries in (
+        ("org", _tag_origin(list(org["registry"]), "org")),
+        ("project", _tag_origin(list(project["registry"]), "project")),
+    ):
+        seen_in_tier: set = set()
+        for index, entry in enumerate(entries):
+            name = entry.get("name")
+            if not isinstance(name, str) or not name.strip():
+                name_problems.append(
+                    f"[{tier}] registry entry {index + 1} has no 'name' - every entry needs "
+                    "one to be addressable in the merged contract; it was dropped"
+                )
+                continue
+            name = name.strip()
+            if name in seen_in_tier:
+                name_problems.append(
+                    f"[{tier}] registry entry {name!r} is declared twice in the same tier - "
+                    "the later one replaced the earlier; give them distinct names"
+                )
+            seen_in_tier.add(name)
+            # Across tiers the project tier still wins on collision, by design.
+            by_name[name] = entry
+
+    problems = [f"[org] {p}" for p in org["problems"]]
+    problems += [f"[project] {p}" for p in project["problems"]]
+    problems += name_problems
+    return {"sections": sections, "registry": list(by_name.values()), "problems": problems}
+
+
+def load_resolved(project_path: Path | None = None, org_path: Path | None = None) -> dict:
+    """The merged contract, or None-shaped emptiness when neither tier exists.
+
+    Reading either tier is best-effort: an unreadable file contributes nothing rather than
+    failing the open. Absence stays free - no file, no cost, silent exit."""
+    project_path = project_path or default_file()
+    org_path = org_path if org_path is not None else org_file()
+    org_data = project_data = None
+    for path, target in ((org_path, "org"), (project_path, "project")):
+        try:
+            if path and path.is_file():
+                parsed = load(path)
+                if target == "org":
+                    org_data = parsed
+                else:
+                    project_data = parsed
+        except OSError:
+            continue
+    if org_data is None and project_data is None:
+        return {}
+    merged = merge_contracts(org_data, project_data)
+    merged["files"] = {
+        "org": str(org_path) if org_data is not None else "",
+        "project": str(project_path) if project_data is not None else "",
+    }
+    return merged
 
 
 def split_sections(text: str) -> dict[str, str]:
@@ -161,11 +368,22 @@ def _load_raw_registry_entries(file: Path) -> list:
 
 
 def _cmd_show(args: argparse.Namespace) -> int:
-    file = args.file or default_file()
-    if not file.is_file():
-        return 0  # no extensions - zero-cost silence
-    data = load(file)
-    print(f"TEAM-EXTENSIONS: {file}")
+    # --file still targets ONE file when given explicitly (add-tool and the tests rely on
+    # it); with no --file, both tiers resolve and merge.
+    if args.file:
+        if not args.file.is_file():
+            return 0
+        data = load(args.file)
+        data["files"] = {"org": "", "project": str(args.file)}
+    else:
+        data = load_resolved()
+        if not data:
+            return 0  # neither tier present - zero-cost silence
+    files = data.get("files") or {}
+    if files.get("org") and files.get("project"):
+        print(f"TEAM-EXTENSIONS: org {files['org']} + project {files['project']}")
+    else:
+        print(f"TEAM-EXTENSIONS: {files.get('project') or files.get('org')}")
     for name in ("Standing instructions", "Close actions", "Integrations"):
         body = data["sections"].get(name)
         if body:
@@ -181,7 +399,12 @@ def _cmd_show(args: argparse.Namespace) -> int:
                 mark = "found" if found else "MISSING on PATH"
                 what = e["command"]
             rep = f" replaces {','.join(e['replaces'])}" if e["replaces"] else ""
-            print(f"- {e['name']} [{mark}] lenses={','.join(e['lenses']) or '-'}{rep} :: {what}")
+            # The origin travels with the entry: a reader must be able to tell an org
+            # standard from a project's own registration without opening two files.
+            src = f" <{e['origin']}>" if e.get("origin") else ""
+            print(
+                f"- {e['name']}{src} [{mark}] lenses={','.join(e['lenses']) or '-'}{rep} :: {what}"
+            )
     for p in data["problems"]:
         print(f"EXTENSIONS-INVALID: {p}")
     print(
@@ -314,11 +537,18 @@ def _cmd_add_tool(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    file = args.file or default_file()
-    if not file.is_file():
-        print("no team-extensions file - nothing to check")
-        return 0
-    data = load(file)
+    # With no --file this checks the MERGED registry, so it reports on the tools the session
+    # will actually reach for rather than one tier's view of them.
+    if args.file:
+        if not args.file.is_file():
+            print("no team-extensions file - nothing to check")
+            return 0
+        data = load(args.file)
+    else:
+        data = load_resolved()
+        if not data:
+            print("no team-extensions file - nothing to check")
+            return 0
     missing = 0
     for e in data["registry"]:
         if e.get("mcp"):
@@ -337,7 +567,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_output()
-    ap = argparse.ArgumentParser(prog="python -m scripts.extensions")
+    ap = argparse.ArgumentParser(prog=_PROG)
     ap.add_argument("--file", type=Path, default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show").set_defaults(fn=_cmd_show)

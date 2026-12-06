@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
@@ -176,7 +177,7 @@ def test_install_mode_offers_the_manual_clone_as_default(monkeypatch, tmp_path, 
 def test_install_mode_still_defaults_to_default_clone_dir_when_not_a_clone(
     monkeypatch, tmp_path, capsys
 ):
-    """A genuinely fresh install (script run standalone, not from inside a clone) must
+    """A fresh install (script run standalone, not from inside a clone) must
     keep offering DEFAULT_CLONE_DIR - the manual-clone fix must not change this case."""
     import install_helper as ih
 
@@ -277,7 +278,18 @@ def test_non_tty_disables_colour():
 
 
 def test_tty_without_no_color_enables_colour():
-    assert supports_color(stream=_Tty(), env={}) is True
+    """A tty with nothing suppressing colour gets colour - on POSIX.
+
+    Windows is a different answer on purpose and the assertion has to say so (2026-09-12,
+    Windows CI). A Windows console can be a tty and still render ANSI literally: legacy
+    conhost printed raw escape codes over the whole menu on exactly the boxes this targets,
+    so supports_color asks for a VT marker there as well. Asserting the POSIX answer
+    unconditionally failed the Windows leg against correct behaviour."""
+    if os.name == "nt":
+        assert supports_color(stream=_Tty(), env={}) is False
+        assert supports_color(stream=_Tty(), env={"WT_SESSION": "1"}) is True
+    else:
+        assert supports_color(stream=_Tty(), env={}) is True
 
 
 def test_dumb_terminal_disables_colour():
@@ -538,6 +550,15 @@ def test_run_tool_cache_refresh_success(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(ih, "run_cmd", fake_run_cmd)
     monkeypatch.setattr(ih, "find_bash", lambda: "/usr/bin/bash")
+    # Runtime dependencies are probed for REAL unless stubbed, so these tests inherited
+    # whatever the machine happened to have installed. A container with no `claude` - which
+    # is correct for a test image - added an issue the assertion never allowed for
+    # (2026-08-25). A test that counts issues has to control every source of them.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
     rc = ih.run_tool_cache_refresh(tmp_path, ih.Style(False), ih.marks())
     assert rc == 0
     assert "refreshed" in capsys.readouterr().out
@@ -566,6 +587,15 @@ def test_run_tool_cache_refresh_nonzero_exit_reported(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(ih, "run_cmd", lambda *a, **k: _FakeProc(3))
     monkeypatch.setattr(ih, "find_bash", lambda: "/usr/bin/bash")
+    # Runtime dependencies are probed for REAL unless stubbed, so these tests inherited
+    # whatever the machine happened to have installed. A container with no `claude` - which
+    # is correct for a test image - added an issue the assertion never allowed for
+    # (2026-08-25). A test that counts issues has to control every source of them.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
     rc = ih.run_tool_cache_refresh(tmp_path, ih.Style(False), ih.marks())
     assert rc == 1
     assert "exited 3" in capsys.readouterr().out
@@ -579,6 +609,15 @@ def test_run_tool_cache_refresh_demo_writes_nothing(tmp_path, monkeypatch, capsy
 
     monkeypatch.setattr(ih, "run_cmd", boom)
     monkeypatch.setattr(ih, "find_bash", lambda: "/usr/bin/bash")
+    # Runtime dependencies are probed for REAL unless stubbed, so these tests inherited
+    # whatever the machine happened to have installed. A container with no `claude` - which
+    # is correct for a test image - added an issue the assertion never allowed for
+    # (2026-08-25). A test that counts issues has to control every source of them.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
     rc = ih.run_tool_cache_refresh(tmp_path, ih.Style(False), ih.marks(), demo=True)
     assert rc == 0
     assert "would run" in capsys.readouterr().out
@@ -1001,11 +1040,33 @@ def test_demo_mode_executes_nothing_and_writes_nothing(monkeypatch, tmp_path, ca
     out = capsys.readouterr().out
     assert rc == 0
     assert "DEMO MODE" in out and "would run:" in out
-    assert "Summon the team" in out and "nothing was executed" in out
+    assert "virt-surv go" in out and "summon the team" in out and "nothing was executed" in out
     assert not (tmp_path / "xdg").exists()  # no config file created
     assert not (tmp_path / "clone").exists()  # no clone created
     assert not (tmp_path / "home").exists()  # no user settings written
     assert ih.run_cmd is original_run_cmd  # module runner restored after the run
+
+
+def test_demo_mode_takes_the_static_powershell_profile_guess_without_a_query(monkeypatch, tmp_path):
+    """Windows CI, 2026-09-14: a demo run reached ensure_dir_on_path, which asked each
+    PowerShell host on PATH for its $PROFILE - a process spawn inside a mode that says
+    nothing was executed. With query=False the static Documents-based guess stands in,
+    and the default still asks."""
+    import subprocess as _sp
+
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.sys, "platform", "win32")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    (tmp_path / "Documents").mkdir()
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "C:\\ps\\" + name)
+    monkeypatch.setattr(
+        _sp, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("spawned"))
+    )
+    labels = [label for label, _ in ih._powershell_profile_candidates(query=False)]
+    assert labels == ["PowerShell 5.1", "PowerShell 7+"]
+    with pytest.raises(AssertionError, match="spawned"):
+        ih._powershell_profile_candidates()
 
 
 def test_demo_mode_with_yes_is_noninteractive_dry_run(monkeypatch, tmp_path, capsys):
@@ -1143,6 +1204,7 @@ def _args(**overrides):
         enable_project=None,
         statusline=False,
         permissions=None,
+        force_overwrite=False,
     )
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -1191,6 +1253,14 @@ def _fake_clone(tmp_path):
     return clone
 
 
+def _adv_keys():
+    """The advanced-menu keys, read from the map itself so a new item is covered the day
+    it is added rather than the day someone remembers to extend a list here."""
+    import install_helper as ih
+
+    return list(ih._ADVANCED_ACTIONS)
+
+
 def _menu_session(monkeypatch, tmp_path, answers):
     """Fake a tty with scripted answers. Exhausted answers feed "q" (quit), not "" -
     2026-08-04: the top-level menu now loops back after every action instead of exiting
@@ -1214,6 +1284,24 @@ def _menu_session(monkeypatch, tmp_path, answers):
     feed = iter(answers)
     monkeypatch.setattr(_sys, "stdin", _TtyStdin())
     monkeypatch.setattr("builtins.input", lambda prompt="": next(feed, "q"))
+
+    # The project question is a chooser now. Answer it with its "type it instead" option,
+    # so the scripted path in `answers` is still what supplies the directory and every
+    # existing list keeps meaning what it always meant. The test still goes THROUGH the
+    # real picker; only the row selection is supplied here.
+    #
+    # Self-contained on purpose: this fixture points ih.__file__ at "nowhere", so
+    # scripts/questions.py is deliberately NOT importable from inside it - leaning on the
+    # framework here crashed for exactly that reason. _PlainQuestions is install_helper's
+    # own stand-in and is always present.
+    class _TypeItInstead(ih._PlainQuestions):
+        def choose(self, title, options, **kwargs):
+            for value, _label, _help in options:
+                if value == "":
+                    return self._Answer("", False)
+            return super().choose(title, options, **kwargs)
+
+    monkeypatch.setattr(ih, "_ask", _TypeItInstead)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
@@ -1221,6 +1309,12 @@ def _menu_session(monkeypatch, tmp_path, answers):
 
 def test_menu_setup_only_skips_sync_and_uses_clone_asis(monkeypatch, tmp_path, capsys):
     import install_helper as ih
+
+    # The installer correctly ABORTS when the claude CLI is absent, so these tests were
+    # really asserting "this machine has claude installed" (2026-08-25, found in a test
+    # container that deliberately has none). Stub the lookup so they test what they mean to:
+    # the setup subset's step numbering and its refusal to sync.
+    monkeypatch.setattr(ih, "find_claude", lambda refresh=False: ("/usr/bin/claude", "path"))
 
     clone = _fake_clone(tmp_path)
     # Advanced submenu (6) -> Environment setup only (1), then prompt defaults
@@ -1249,7 +1343,7 @@ def test_menu_setup_only_skips_sync_and_uses_clone_asis(monkeypatch, tmp_path, c
     assert not any("checkout" in c or "clone" in c for c in git_calls)
     assert "Step 2 of 8" in out  # truthful numbering (+ guard cache + pending-hook-fixes steps)
     assert "code not updated" in out and "Code not updated" in out
-    assert "Summon the team" in out
+    assert "virt-surv go" in out and "summon the team" in out
 
 
 def test_upfront_update_check_prints_before_menu(monkeypatch, tmp_path, capsys):
@@ -1333,6 +1427,12 @@ def test_upfront_update_check_fails_soft_on_timeout(monkeypatch, tmp_path, capsy
 def test_menu_setup_only_without_clone_fails_cleanly(monkeypatch, tmp_path, capsys):
     import install_helper as ih
 
+    # The installer correctly ABORTS when the claude CLI is absent, so these tests were
+    # really asserting "this machine has claude installed" (2026-08-25, found in a test
+    # container that deliberately has none). Stub the lookup so they test what they mean to:
+    # the setup subset's step numbering and its refusal to sync.
+    monkeypatch.setattr(ih, "find_claude", lambda refresh=False: ("/usr/bin/claude", "path"))
+
     # "6","1" runs the failing action, then the scripted answers are exhausted -
     # _menu_session feeds "q" from there (2026-08-04: the menu now loops back after
     # every action instead of exiting), so the SESSION still ends via an explicit quit.
@@ -1377,7 +1477,7 @@ def test_menu_quit_after_real_action_does_not_claim_nothing_changed(monkeypatch,
 def test_menu_quit_after_readonly_diagnostic_still_says_nothing_changed(
     monkeypatch, tmp_path, capsys
 ):
-    """A read-only diagnostic (Diagnostics -> Check for updates) genuinely changes
+    """A read-only diagnostic (Diagnostics -> Check for updates) changes
     nothing - the reassurance must still be accurate after running one."""
     import install_helper as ih
 
@@ -1518,6 +1618,87 @@ def test_sync_does_not_reexec_when_install_helper_unchanged(monkeypatch, tmp_pat
     inst.repo = clone
     inst.branch = "main"
     inst.sync_branch()  # no SystemExit, no assertion error
+
+
+def _dirty_status_runner(extra=None):
+    """A run_cmd stand-in that reports a dirty tree on `git status --porcelain`, fails
+    `git stash push`, and succeeds on everything else (fetch/checkout/reset/clean) -
+    the exact shape the force-overwrite / stash-failure paths need. `extra(argv)` can
+    override any call by returning a _FakeProc, or None to fall through to the default."""
+    calls = []
+
+    def runner(argv, cwd=None, timeout=300):
+        argv = [str(a) for a in argv]
+        calls.append(argv)
+        if extra is not None:
+            override = extra(argv)
+            if override is not None:
+                return override
+        if "status" in argv and "--porcelain" in argv:
+            return _FakeProc(0, stdout=" M some/file.py\n")
+        if "stash" in argv and "push" in argv:
+            return _FakeProc(1, stderr="error: could not write new index file")
+        return _FakeProc(0, stdout="")
+
+    return runner, calls
+
+
+def test_force_overwrite_skips_stash_and_resets_hard(monkeypatch, tmp_path):
+    """--force-overwrite on a dirty tree goes straight to reset --hard + clean -fd and
+    never even attempts git stash."""
+    import install_helper as ih
+
+    clone = _fake_clone(tmp_path)
+    runner, calls = _dirty_status_runner()
+    monkeypatch.setattr(ih, "run_cmd", runner)
+    inst = ih.Installer(_args(yes=True, force_overwrite=True), ih.Style(False), ih.marks())
+    inst.repo = clone
+    inst.branch = "main"
+    inst.sync_branch()
+    joined = [" ".join(c) for c in calls]
+    assert not any("stash" in c for c in joined)
+    assert any("reset --hard HEAD" in c for c in joined)
+    assert any(c.startswith("git -C") and "clean -fd" in c for c in joined)
+    assert inst.stashed is False
+
+
+def test_stash_failure_offers_discard_and_discards_on_yes(monkeypatch, tmp_path):
+    """Stashing fails (e.g. a stale index lock); offered the discard path interactively
+    and says yes - resets hard instead of aborting."""
+    import install_helper as ih
+
+    clone = _fake_clone(tmp_path)
+    runner, calls = _dirty_status_runner()
+    monkeypatch.setattr(ih, "run_cmd", runner)
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(ih, "confirm", lambda *a, **k: True)  # both prompts say yes
+    inst = ih.Installer(_args(yes=False), ih.Style(False), ih.marks())
+    inst.repo = clone
+    inst.branch = "main"
+    inst.sync_branch()
+    joined = [" ".join(c) for c in calls]
+    assert any("stash" in c for c in joined)  # it did try first
+    assert any("reset --hard HEAD" in c for c in joined)  # then fell back
+    assert inst.stashed is False
+
+
+def test_stash_failure_noninteractive_fails_clearly_not_silently(monkeypatch, tmp_path):
+    """Under --yes / non-tty, a stash failure must not silently escalate to a
+    destructive discard - it stays fatal, naming --force-overwrite as the way out."""
+    import install_helper as ih
+
+    clone = _fake_clone(tmp_path)
+    runner, calls = _dirty_status_runner()
+    monkeypatch.setattr(ih, "run_cmd", runner)
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: False)
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks())
+    inst.repo = clone
+    inst.branch = "main"
+    with pytest.raises(ih.InstallAbort) as exc_info:
+        inst.sync_branch()
+    assert "--force-overwrite" in str(exc_info.value)
+    joined = [" ".join(c) for c in calls]
+    assert not any("reset --hard HEAD" in c for c in joined)  # never silently discarded
 
 
 def test_sync_never_reexecs_in_demo_mode(monkeypatch, tmp_path):
@@ -1900,7 +2081,7 @@ def test_statusline_step_skips_without_bash_on_windows(monkeypatch, tmp_path, ca
     # well-known install dirs -> a registry PATH re-read - the last stage is real,
     # intentional behaviour that survives Git for Windows' PATH gap, not something to
     # fake out here). Mocking shutil.which alone leaves that registry fallback live, so
-    # on a box where it genuinely finds a bash.exe (e.g. a real PortableGit install) this
+    # on a box where it finds a bash.exe (e.g. a real PortableGit install) this
     # test's "bash absent" premise silently breaks. Mock find_bash directly instead,
     # matching the pattern used elsewhere in this file for the same reason.
     monkeypatch.setattr(ih, "find_bash", lambda: None)
@@ -1928,8 +2109,7 @@ def test_full_plan_includes_alias_setup_and_machine_defaults_offer(monkeypatch, 
     model)" as part of this run, but build_plan never actually called enable_step for
     subset="full" - the promise was never wired up. Fixed by adding it between alias
     setup and machine defaults, matching quick_setup_choice's own listed order.
-    2026-08-15 user request: removed again - per-project enablement stays a genuinely
-    separate step ('virt-surv configure'/'engage'/'onboard'), not bundled into the
+    2026-08-15 user request: removed again - per-project enablement stays a separate step ('virt-surv configure'/'engage'/'onboard'), not bundled into the
     machine-level full install. quick_setup_choice's own promised-steps text was updated
     in the same change so it stops promising something this flow no longer does - the
     same class of drift the 2026-08-12 fix above closed, just in reverse this time."""
@@ -1942,7 +2122,10 @@ def test_full_plan_includes_alias_setup_and_machine_defaults_offer(monkeypatch, 
     assert "Enable for a project (optional)" not in titles
     assert "Machine defaults (optional)" in titles
     assert "Dashboard (optional)" not in titles  # no longer part of the default flow
-    assert titles[-1] == "Machine defaults (optional)"  # last step
+    # 2026-09-13 (framework review, step 5.5): the armed check closes every install, after
+    # the machine defaults, so the run ends on one green or red line about the guards.
+    assert titles[-1] == "Guards armed?"
+    assert titles[-2] == "Machine defaults (optional)"
     assert titles.index("Alias setup") == titles.index("Machine defaults (optional)") - 1
 
 
@@ -2122,7 +2305,9 @@ def test_run_setup_alias_powershell_line_has_go_branch(tmp_path, monkeypatch):
     _stub_interpreters(monkeypatch, ih)
     profile = home / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1"
     monkeypatch.setattr(ih, "_posix_shell_rc_candidates", lambda: [])
-    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda: [("PowerShell 7+", profile)])
+    monkeypatch.setattr(
+        ih, "_powershell_profile_candidates", lambda *a, **k: [("PowerShell 7+", profile)]
+    )
     monkeypatch.setattr(ih, "_verify_alias_line", lambda label, path, line, **k: (True, "resolves"))
     rc = ih.run_setup_alias(ih.Style(False), ih.marks(), assume_yes=True)
     assert rc == 0
@@ -2146,7 +2331,7 @@ def test_run_go_demo_never_launches(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: None)
     # No repo -> scripts_dir falls back to THIS repo's own scripts/ (install_helper.py's
-    # real __file__), which genuinely has virt_team_launcher.py - forcing no interpreter
+    # real __file__), which has virt_team_launcher.py - forcing no interpreter
     # keeps this test isolated from a real subprocess spawn against that real script.
     monkeypatch.setattr(ih, "_check_interpreters", lambda names: ([], ""))
     monkeypatch.setattr(ih, "detect_or_configure_claude_launch_command", lambda *a, **k: "claude")
@@ -2236,9 +2421,7 @@ def test_run_go_passes_the_launcher_decision_through_verbatim(tmp_path, monkeypa
     calls = []
     monkeypatch.setattr(ih.os, "execvp", lambda cmd, argv: calls.append((cmd, argv)))
     ih._run_go(tmp_path, ih.Style(False), ih.marks(), "🎩 ", demo=False)
-    assert calls == [
-        ("/usr/bin/claude", ["claude", "/compliance-surveillance-team:engage --new"])
-    ]
+    assert calls == [("/usr/bin/claude", ["claude", "/compliance-surveillance-team:engage --new"])]
 
 
 def test_quick_setup_choice_real_tty_defaults_to_quick(monkeypatch):
@@ -2442,6 +2625,15 @@ def test_statusline_step_auto_enabled_when_quick_defaults_chosen(monkeypatch, tm
 
     _isolate_home(monkeypatch, tmp_path)
     monkeypatch.setattr(ih, "find_bash", lambda: "/usr/bin/bash")
+    # Runtime dependencies are probed for REAL unless stubbed, so these tests inherited
+    # whatever the machine happened to have installed. A container with no `claude` - which
+    # is correct for a test image - added an issue the assertion never allowed for
+    # (2026-08-25). A test that counts issues has to control every source of them.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
 
     def boom(*a, **k):
         raise AssertionError("must not ask - quick_defaults skips the outer gate")
@@ -3088,10 +3280,24 @@ def test_node_launch_for_walks_up_from_package_bin(monkeypatch, tmp_path):
     assert ih.node_launch_for(str(exe)) == ["node.exe", str(pkg / "cli.js")]
 
 
+def _no_real_node(monkeypatch, ih):
+    """Cut off every way _find_node can reach a node.exe that is actually on this machine.
+
+    `shutil.which` is only the FIRST of three lookups: _find_node then tries
+    %ProgramFiles%\\nodejs\\node.exe and a fresh registry PATH read, both of which hit on a
+    GitHub Windows runner where node really is installed. Two tests below assert "no node
+    here" and passed only because the POSIX runners had nowhere else to look (2026-09-12,
+    Windows CI)."""
+    for var in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(ih, "_windows_registry_path_dirs", lambda: [])
+
+
 def test_node_launch_for_none_without_node_or_package(monkeypatch, tmp_path):
     import install_helper as ih
 
     npm, pkg, shim = _npm_layout(tmp_path)
+    _no_real_node(monkeypatch, ih)
     monkeypatch.setattr(ih.shutil, "which", lambda n: None)  # node missing
     assert ih.node_launch_for(str(shim)) is None
     lone = tmp_path / "claude.cmd"  # shim with no package next to it
@@ -3108,6 +3314,7 @@ def test_command_argv_claude_prefers_node_over_cmd_shim(monkeypatch, tmp_path):
     def which(n):
         return {"claude": str(shim), "node": "/usr/bin/node"}.get(n)
 
+    _no_real_node(monkeypatch, ih)
     monkeypatch.setattr(ih.shutil, "which", which)
     assert ih.command_argv("claude") == ["/usr/bin/node", str(pkg / "cli.js")]
     # a non-claude .cmd (no node available) still routes through cmd /c
@@ -3312,6 +3519,137 @@ def test_plugin_step_never_shows_wait_message_in_demo_mode(monkeypatch, capsys):
     assert "can take a moment" not in capsys.readouterr().out
 
 
+def _plugin_tree(root: Path, version: str, script_body: str) -> Path:
+    (root / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "compliance-surveillance-team", "version": version}), encoding="utf-8"
+    )
+    (root / "docs").mkdir(exist_ok=True)
+    (root / "docs" / "team-operating-guide.md").write_text("# guide\n", encoding="utf-8")
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts" / "tool.py").write_text(script_body, encoding="utf-8")
+    (root / "scripts" / "__pycache__").mkdir(exist_ok=True)
+    (root / "scripts" / "__pycache__" / "tool.cpython-312.pyc").write_bytes(b"\x00")
+    return root
+
+
+def _fake_home_with_cache(tmp_path: Path, version: str, script_body: str) -> Path:
+    home = tmp_path / "home"
+    cache = (
+        home
+        / ".claude"
+        / "plugins"
+        / "cache"
+        / "virtual-surv-it"
+        / "compliance-surveillance-team"
+        / version
+    )
+    _plugin_tree(cache, version, script_body)
+    return home
+
+
+def _update_installer(monkeypatch, tmp_path, clone_body: str, cache_body: str, runner):
+    import install_helper as ih
+
+    clone = _plugin_tree(tmp_path / "clone", "0.37.0", clone_body)
+    home = _fake_home_with_cache(tmp_path, "0.37.0", cache_body)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr(ih, "run_cmd", runner)
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks(), subset="full")
+    inst.mode = "update"
+    inst.repo = clone
+    return inst, home
+
+
+def test_update_that_copied_nothing_is_refreshed_by_a_reinstall(monkeypatch, tmp_path, capsys):
+    """Owner's corporate box, 2026-09-14: `claude plugin update` exited 0 all day and copied
+    nothing, because plugin.json's version gates the update and had not moved. The step
+    now compares the cache against the clone and reinstalls when they differ."""
+    import install_helper as ih
+
+    seen: list = []
+    home_box: dict = {}
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        if "install" in argv and "uninstall" not in argv:
+            # the reinstall copies the clone into the cache
+            cache = ih._cache_dirs_at_version(home_box["home"], "0.37.0")[0]
+            (cache / "scripts" / "tool.py").write_text("new body\n", encoding="utf-8")
+        return _proc(returncode=0)
+
+    inst, home = _update_installer(monkeypatch, tmp_path, "new body\n", "old body\n", runner)
+    home_box["home"] = home
+    inst.plugin()
+    verbs = [a[2] for a in seen]
+    assert verbs == ["update", "uninstall", "install"]
+    assert (
+        any(
+            status == "ok" and "refreshed (version unchanged, files differed)" in detail
+            for detail, status, _ in [(n, s, d) for n, s, d in inst.tracker.steps]
+        )
+        or "refreshed (version unchanged, files differed)" in capsys.readouterr().out
+    )
+
+
+def test_update_whose_cache_already_matches_is_reported_as_updated(monkeypatch, tmp_path, capsys):
+    seen: list = []
+    inst, _home = _update_installer(
+        monkeypatch, tmp_path, "same\n", "same\n", lambda argv, **kw: seen.append(argv) or _proc(0)
+    )
+    inst.plugin()
+    assert [a[2] for a in seen] == ["update"]
+    assert "updated" in capsys.readouterr().out
+
+
+def test_a_cache_that_still_differs_after_the_reinstall_is_a_non_fatal_failure_with_the_commands(
+    monkeypatch, tmp_path, capsys
+):
+    seen: list = []
+    inst, _home = _update_installer(
+        monkeypatch, tmp_path, "new\n", "old\n", lambda argv, **kw: seen.append(argv) or _proc(0)
+    )
+    inst.plugin()  # must not raise: fatal=False
+    assert [a[2] for a in seen] == ["update", "uninstall", "install"]
+    assert any(status == "fail" for _n, status, _d in inst.tracker.steps)
+    out = capsys.readouterr().out
+    assert "claude plugin uninstall compliance-surveillance-team@virtual-surv-it" in out
+    assert "bump the version" in out
+
+
+def test_plugin_content_digest_ignores_caches_and_location_but_not_content(tmp_path):
+    import install_helper as ih
+
+    a = _plugin_tree(tmp_path / "a", "1.0.0", "x\n")
+    b = _plugin_tree(tmp_path / "elsewhere" / "b", "1.0.0", "x\n")
+    assert ih._plugin_content_digest(a) == ih._plugin_content_digest(b)
+    (b / "scripts" / "__pycache__" / "other.pyc").write_bytes(b"\x01")
+    assert ih._plugin_content_digest(a) == ih._plugin_content_digest(b)
+    (b / "scripts" / "tool.py").write_text("y\n", encoding="utf-8")
+    assert ih._plugin_content_digest(a) != ih._plugin_content_digest(b)
+
+
+def test_cache_dirs_at_version_ignores_the_marketplace_clone_and_other_versions(tmp_path):
+    import install_helper as ih
+
+    home = _fake_home_with_cache(tmp_path, "0.37.0", "x\n")
+    _plugin_tree(home / ".claude" / "plugins" / "marketplaces" / "virtual-surv-it", "0.37.0", "x\n")
+    _plugin_tree(
+        home
+        / ".claude"
+        / "plugins"
+        / "cache"
+        / "virtual-surv-it"
+        / "compliance-surveillance-team"
+        / "0.36.0",
+        "0.36.0",
+        "x\n",
+    )
+    found = ih._cache_dirs_at_version(home, "0.37.0")
+    assert [p.name for p in found] == ["0.37.0"]
+    assert all("cache" in p.parts for p in found)
+
+
 def test_installer_plugin_step_already_installed_is_ok_not_fail(monkeypatch, tmp_path, capsys):
     """Same 2026-08-07 fix, for the full-run install path: `claude plugin install`
     reporting "already installed" must not abort the whole run via step_fail's fatal
@@ -3441,9 +3779,10 @@ def test_run_enable_project_pre_seeds_the_guard_cache(tmp_path):
         runner=lambda argv, **kw: _proc(returncode=0),
     )
     cache = project / ".claude" / ".guard-interpreter"
-    assert cache.is_file() and cache.read_text(
-        encoding="utf-8"
-    ) == PureWindowsPath(sys.executable).as_posix()
+    assert (
+        cache.is_file()
+        and cache.read_text(encoding="utf-8") == PureWindowsPath(sys.executable).as_posix()
+    )
 
 
 def test_demo_project_enablement_never_calls_the_real_writer(tmp_path, monkeypatch):
@@ -3636,14 +3975,32 @@ def _confirm_by_prompt(answers: dict):
     return _fn
 
 
+def _pick_typed_path(monkeypatch, ih):
+    """Answer the project chooser with its "somewhere else" option.
+
+    That option's value is "", which sends the picker on to the typed prompt - so a test
+    that already stubs ih.ask to return a path keeps working, and does so THROUGH the real
+    chooser rather than around it. Scripting a concrete path instead would depend on the
+    machine's cwd and recent-projects list being what the test expects.
+    """
+    questions = ih._import_from_scripts("questions")
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted([""]))
+
+
 def test_format_preferences_step_shows_current_and_writes_on_change(tmp_path, monkeypatch, capsys):
     """Menu option 6: re-runnable any time, independent of project enablement. Both
     preferences are project-wide (team-preferences.json), asked in one pass."""
     import install_helper as ih
 
+    # The step hands PROJECT preferences to the launcher's settings screen now
+    # (2026-08-28) - these tests cover the FALLBACK tier, which is what runs when the
+    # launcher cannot be started, so the handover is stubbed out as unavailable.
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda target, style: None)
+
     _isolate_home(monkeypatch, tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
+    _pick_typed_path(monkeypatch, ih)
     monkeypatch.setattr(ih, "ask", lambda *a, **k: str(project))
     monkeypatch.setattr(
         ih, "confirm", _confirm_by_prompt({"docx": True, "citations": True})
@@ -3660,9 +4017,15 @@ def test_format_preferences_step_can_turn_on_citations(tmp_path, monkeypatch, ca
     """2026-08-07: citations defaults to OFF now, so turning it ON is the change case."""
     import install_helper as ih
 
+    # The step hands PROJECT preferences to the launcher's settings screen now
+    # (2026-08-28) - these tests cover the FALLBACK tier, which is what runs when the
+    # launcher cannot be started, so the handover is stubbed out as unavailable.
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda target, style: None)
+
     _isolate_home(monkeypatch, tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
+    _pick_typed_path(monkeypatch, ih)
     monkeypatch.setattr(ih, "ask", lambda *a, **k: str(project))
     monkeypatch.setattr(ih, "confirm", _confirm_by_prompt({"docx": False, "citations": True}))
     inst = ih.Installer(_args(yes=False), ih.Style(False), ih.marks(), subset="formats")
@@ -3688,12 +4051,18 @@ def test_format_preferences_step_no_write_when_unchanged(tmp_path, monkeypatch):
 
 def test_format_preferences_step_can_turn_docx_off_again(tmp_path, monkeypatch):
     import install_helper as ih
+
+    # The step hands PROJECT preferences to the launcher's settings screen now
+    # (2026-08-28) - these tests cover the FALLBACK tier, which is what runs when the
+    # launcher cannot be started, so the handover is stubbed out as unavailable.
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda target, style: None)
     from install_helper import write_team_preferences
 
     _isolate_home(monkeypatch, tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
     write_team_preferences(project, extra_formats=["docx"])
+    _pick_typed_path(monkeypatch, ih)
     monkeypatch.setattr(ih, "ask", lambda *a, **k: str(project))
     monkeypatch.setattr(ih, "confirm", _confirm_by_prompt({"docx": False, "citations": True}))
     inst = ih.Installer(_args(yes=False), ih.Style(False), ih.marks(), subset="formats")
@@ -3911,12 +4280,15 @@ def test_machine_defaults_step_invalid_model_input_leaves_unchanged(tmp_path, mo
 
 
 def test_menu_option_4_maps_to_advanced_submenu():
+    # Renumbered 2026-09-12 when "Preferences for one project" left the submenu: model,
+    # machine defaults and the alias manager each moved up one.
     from install_helper import _ADVANCED_ACTIONS, MENU_ACTIONS
 
     assert MENU_ACTIONS["4"] == "advanced"
-    assert _ADVANCED_ACTIONS["3"] == "formats"
-    assert _ADVANCED_ACTIONS["5"] == "demo"
-    assert _ADVANCED_ACTIONS["10"] == "aliasmanage"
+    assert _ADVANCED_ACTIONS["3"] == "model"
+    assert _ADVANCED_ACTIONS["4"] == "machinedefaults"
+    assert _ADVANCED_ACTIONS["8"] == "aliasmanage"
+    assert "formats" not in _ADVANCED_ACTIONS.values()
 
 
 def test_write_team_preferences_regulatory_citations_flag(tmp_path):
@@ -4062,6 +4434,10 @@ def test_probe_analyser_output_statuses(
 
     monkeypatch.setattr(ih.shutil, "which", lambda name: f"/usr/bin/{name}")
     results = list(ih.probe_analyser_output(tmp_path, runner=runner))
+    if "bytes on a trivial clean file" in detail_substrings:
+        # The dependency scanner prints JSON by design and is judged by exit code (its
+        # own branch, 2026-09-12); the size heuristic applies to every other tool.
+        results = [r for r in results if r[0] != "osv-scanner"]
     assert all(status == expected_status for _, status, _ in results)
     for substr in detail_substrings:
         assert all(substr in detail for _, _, detail in results)
@@ -4662,6 +5038,15 @@ def test_run_env_check_aggregates_and_reports_clean(capsys, monkeypatch):
         ih, "_check_interpreters", lambda order: ([("python3", "OK", "Python 3.12")], "python3")
     )
     monkeypatch.setattr(ih, "find_bash", lambda: "/usr/bin/bash")
+    # Runtime dependencies are probed for REAL unless stubbed, so these tests inherited
+    # whatever the machine happened to have installed. A container with no `claude` - which
+    # is correct for a test image - added an issue the assertion never allowed for
+    # (2026-08-25). A test that counts issues has to control every source of them.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
     monkeypatch.setattr(ih, "_check_encoding_roundtrip", lambda interp: ("OK", "clean"))
     monkeypatch.setattr(ih, "_check_plugin_root_bootstrap", lambda root: ("OK", "resolves"))
     monkeypatch.setattr(
@@ -4684,12 +5069,23 @@ def test_run_env_check_aggregates_and_reports_issues(capsys, monkeypatch):
         ih, "_check_interpreters", lambda order: ([("python3", "ERROR", "broken")], "")
     )
     monkeypatch.setattr(ih, "find_bash", lambda: None)
+    # Runtime dependencies are probed for REAL unless stubbed. This test asserts exactly ONE
+    # issue, so an absent claude CLI - correct for a test image that never runs a session -
+    # made it two (2026-08-25). The deliberately-broken thing here is the interpreter; every
+    # other input has to be pinned, or the count is the machine's, not the test's.
+    monkeypatch.setattr(
+        ih,
+        "_check_runtime_dependencies",
+        lambda: [("git", "OK", "found"), ("claude CLI", "OK", "found")],
+    )
     monkeypatch.setattr(ih, "_check_encoding_roundtrip", lambda interp: ("SKIP", "no interpreter"))
     monkeypatch.setattr(ih, "_check_plugin_root_bootstrap", lambda root: ("WARN", "nothing found"))
     monkeypatch.setattr(
         ih, "_check_guard_hooks", lambda interp, root, tmp: [("Bash", "SKIP", "no interpreter")]
     )
     monkeypatch.setattr(ih, "probe_analyser_output", lambda tmp, runner=None: iter([]))
+    monkeypatch.setattr(ih, "probe_code_intel", lambda interp, root: ("SKIP", "no interpreter"))
+    monkeypatch.setattr(ih, "probe_language_analysers", lambda root: iter([]))
     rc = run_env_check(Style(False), marks())
     out = capsys.readouterr().out
     assert rc == 1
@@ -4707,30 +5103,57 @@ def test_run_env_check_aggregates_and_reports_issues(capsys, monkeypatch):
 def test_ask_and_set_model_project_scope(tmp_path, monkeypatch):
     import install_helper as ih
 
-    monkeypatch.setattr("builtins.input", lambda prompt="": "")  # scope=project, model=default
+    questions = ih._import_from_scripts("questions")
+    # Only the MODEL answer is scripted here. The scope question goes through _agreed,
+    # which with no screen available falls back to confirm() - and with stdin not a real
+    # tty that takes its own default, which is False. Same answer the old blank gave.
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted(["default"]))
     ok, message = ih.ask_and_set_model(tmp_path, ih.Style(False), assume_yes=False)
     assert ok
     settings = json.loads((tmp_path / ".claude" / "settings.json").read_text())
     assert settings["model"] == ih.ORCHESTRATOR_MODEL_IDS[ih.ORCHESTRATOR_MODEL_DEFAULT]
 
 
-def test_ask_and_set_model_rejects_bad_input(tmp_path, monkeypatch):
+def test_ask_and_set_model_cannot_be_given_a_model_that_is_not_offered(tmp_path, monkeypatch):
+    """This used to pin the REJECTION of a typo. The question was free text - "opus /
+    sonnet / sonnet-4-6 / default (reset to sonnet)?" - so a misspelling was possible, and
+    the interesting behaviour was catching it. Worse, a near-miss fell through to
+    "default", which is a RESET.
+
+    It is a chooser now, so the typo has nowhere to happen. The rejection path is kept
+    below for the value arriving from anywhere else, but the test that matters is this
+    one: the screen cannot return an answer it did not offer."""
     import install_helper as ih
 
-    monkeypatch.setattr(sys, "stdin", _TtyStdin())  # confirm()/ask() short-circuit to
-    # their own default when stdin isn't a real tty - needed for scripted input() to
-    # actually be consumed rather than silently ignored.
-    answers = iter(["", "not-a-model"])
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    questions = ih._import_from_scripts("questions")
+    asker = questions.scripted(["not-a-model"])
+    monkeypatch.setattr(ih, "_ask", lambda: asker)
+    try:
+        ih.ask_and_set_model(tmp_path, ih.Style(False), assume_yes=False)
+    except AssertionError as exc:
+        assert "not on offer" in str(exc)
+        return
+    raise AssertionError("a value that was never offered must not be answerable")
+
+
+def test_ask_and_set_model_leaving_the_chooser_changes_nothing(tmp_path, monkeypatch):
+    """Esc must not fall through to "default", which is a reset - the old free-text
+    prompt did exactly that for a blank answer."""
+    import install_helper as ih
+
+    questions = ih._import_from_scripts("questions")
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted([None]))
     ok, message = ih.ask_and_set_model(tmp_path, ih.Style(False), assume_yes=False)
     assert not ok
-    assert "expected opus/sonnet/sonnet-4-6/default" in message
+    assert "unchanged" in message
+    assert not (tmp_path / ".claude" / "settings.json").exists(), "nothing may be written"
 
 
 def test_ask_and_set_model_demo_mode_writes_nothing(tmp_path, monkeypatch):
     import install_helper as ih
 
-    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    questions = ih._import_from_scripts("questions")
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted(["default"]))
     ok, message = ih.ask_and_set_model(tmp_path, ih.Style(False), assume_yes=False, demo=True)
     assert ok
     assert "would set" in message
@@ -4743,10 +5166,11 @@ def test_ask_and_set_model_offer_global_scope_false_skips_that_question(tmp_path
     model-choice answer, never a global-scope answer) and must always write per-project."""
     import install_helper as ih
 
-    monkeypatch.setattr(sys, "stdin", _TtyStdin())
-    answers = iter(["opus"])  # if the scope question were ALSO asked, this would be
-    # consumed by it instead and the model picker would hit StopIteration.
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    questions = ih._import_from_scripts("questions")
+    # ONE answer scripted. If the scope question were also asked it would consume this
+    # one, and the model chooser would then fail as unscripted - which is the assertion.
+    asker = questions.scripted(["opus"])
+    monkeypatch.setattr(ih, "_ask", lambda: asker)
     ok, message = ih.ask_and_set_model(
         tmp_path, ih.Style(False), assume_yes=False, offer_global_scope=False
     )
@@ -4763,6 +5187,7 @@ def test_model_step_never_offers_global_scope(monkeypatch, tmp_path):
 
     project = tmp_path / "proj"
     project.mkdir()
+    _pick_typed_path(monkeypatch, ih)
     monkeypatch.setattr(ih, "ask", lambda *a, **k: str(project))
     calls = []
     monkeypatch.setattr(
@@ -5222,7 +5647,7 @@ def test_setup_alias_defaults_to_no_when_no_real_clone_found(tmp_path, monkeypat
 
 
 def test_setup_alias_idempotent_skip(tmp_path, monkeypatch, capsys):
-    """A genuinely current alias - the EXACT line this run would write, already present
+    """A current alias - the EXACT line this run would write, already present
     (here: written by a first run moments earlier) - is skipped, not duplicated.
     Staleness is exact-line now, not any structural signature: see _ALIAS_VERSION's
     comment for the two shape-signature failures, and the 2026-08-16 launch-command
@@ -5493,7 +5918,7 @@ def test_verify_alias_line_posix_success():
 
 
 def test_verify_alias_line_posix_catches_bad_syntax():
-    """expand_aliases quirk aside, a genuinely broken line (unbalanced quote) must be
+    """expand_aliases quirk aside, a broken line (unbalanced quote) must be
     caught, not silently reported as working."""
     import install_helper as ih
 
@@ -5652,6 +6077,21 @@ def test_dispatch_folder_subcommand_rejects_unknown_flag(monkeypatch, capsys):
     assert "unknown option '--branch'" in out
 
 
+def test_try_replay_passes_through_and_stays_a_try_only_flag(monkeypatch, capsys):
+    """`virt-surv try --replay` (step 1.7, 2026-09-14) hands the flag to
+    scripts/try_engagement.py; on any other subcommand it is still an unknown option."""
+    import install_helper as ih
+
+    seen = []
+    monkeypatch.setattr(ih, "_run_try", lambda style, extra=None: seen.append(extra) or 0)
+    assert ih._dispatch_folder_subcommand(["try", "--replay"]) == 0
+    assert ih._dispatch_folder_subcommand(["try"]) == 0
+    assert seen == [["--replay"], []]
+    monkeypatch.setattr(ih, "run_configure", lambda *a, **k: 0)
+    assert ih._dispatch_folder_subcommand(["configure", "--replay"]) == 1
+    assert "unknown option '--replay'" in capsys.readouterr().out
+
+
 def test_dispatch_folder_subcommand_configure_routes_correctly(tmp_path, monkeypatch):
     import install_helper as ih
 
@@ -5677,6 +6117,61 @@ def test_dispatch_folder_subcommand_configure_defaults_to_cwd(monkeypatch):
     )
     ih._dispatch_folder_subcommand(["configure"])
     assert called == [Path(".")]
+
+
+def test_configure_on_a_configured_project_opens_the_launcher_editor(monkeypatch, tmp_path):
+    """2026-08-19: `virt-surv configure` on an ALREADY-configured project hands over to
+    the launcher's settings editor (the screen `go`'s [c] opens) instead of re-running
+    first-time setup. Interactive only - a piped/scripted call keeps the old path, which
+    is why the tty is stubbed here."""
+    import install_helper as ih
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "team-operating-guide.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    editor_calls, configure_calls = [], []
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda t, s: editor_calls.append(t) or 0)
+    monkeypatch.setattr(
+        ih,
+        "run_configure",
+        lambda target, style, mm, assume_yes=False, demo=False: configure_calls.append(target) or 0,
+    )
+    rc = ih._dispatch_folder_subcommand(["configure", str(tmp_path)])
+    assert rc == 0
+    assert editor_calls and not configure_calls
+
+
+def test_configure_on_an_unconfigured_project_still_runs_first_time_setup(monkeypatch, tmp_path):
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    editor_calls, configure_calls = [], []
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda t, s: editor_calls.append(t) or 0)
+    monkeypatch.setattr(
+        ih,
+        "run_configure",
+        lambda target, style, mm, assume_yes=False, demo=False: configure_calls.append(target) or 0,
+    )
+    ih._dispatch_folder_subcommand(["configure", str(tmp_path)])
+    assert configure_calls and not editor_calls
+
+
+def test_engage_subcommand_launches_like_go(monkeypatch, tmp_path):
+    """2026-08-19 user ruling: `virt-surv engage` LAUNCHES (it used to be project setup,
+    the opposite of what /engage means in a session). `onboard` keeps the setup role."""
+    import install_helper as ih
+
+    went, configured = [], []
+    monkeypatch.setattr(ih, "_run_go", lambda t, s, mm, hat, demo=False: went.append(t) or 0)
+    monkeypatch.setattr(
+        ih,
+        "run_configure",
+        lambda target, style, mm, assume_yes=False, demo=False: configured.append(target) or 0,
+    )
+    ih._dispatch_folder_subcommand(["engage", str(tmp_path)])
+    assert went and not configured
+    ih._dispatch_folder_subcommand(["onboard", str(tmp_path)])
+    assert configured  # onboard still sets up
 
 
 def test_dispatch_folder_subcommand_parses_demo_and_yes_flags(monkeypatch, tmp_path):
@@ -5716,7 +6211,7 @@ def test_dispatch_folder_subcommand_setup_alias(monkeypatch):
     assert ih._dispatch_folder_subcommand(["setup-alias"]) == 0
 
 
-def test_dispatch_folder_subcommand_engage_always_assume_yes(tmp_path, monkeypatch):
+def test_dispatch_folder_subcommand_onboard_always_assume_yes(tmp_path, monkeypatch):
     """2026-08-07 user request: 'virt-surv engage' applies every default with zero
     prompts - assume_yes must be True even when --yes was NOT passed, unlike 'configure'
     which only assumes yes when told to."""
@@ -5730,12 +6225,12 @@ def test_dispatch_folder_subcommand_engage_always_assume_yes(tmp_path, monkeypat
             calls.append((target, assume_yes, demo)) or 0
         ),
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(tmp_path)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(tmp_path)])
     assert rc == 0
     assert calls == [(Path(tmp_path), True, False)]
 
 
-def test_dispatch_folder_subcommand_engage_prints_ready_message_on_success(
+def test_dispatch_folder_subcommand_onboard_prints_ready_message_on_success(
     tmp_path, monkeypatch, capsys
 ):
     import install_helper as ih
@@ -5743,14 +6238,14 @@ def test_dispatch_folder_subcommand_engage_prints_ready_message_on_success(
     monkeypatch.setattr(
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 0
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(tmp_path)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(tmp_path)])
     assert rc == 0
     out = capsys.readouterr().out
     assert "ready to launch" in out.lower()
     assert "Morgan" in out
 
 
-def test_dispatch_folder_subcommand_engage_no_ready_message_on_failure(
+def test_dispatch_folder_subcommand_onboard_no_ready_message_on_failure(
     tmp_path, monkeypatch, capsys
 ):
     import install_helper as ih
@@ -5758,12 +6253,12 @@ def test_dispatch_folder_subcommand_engage_no_ready_message_on_failure(
     monkeypatch.setattr(
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 1
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(tmp_path)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(tmp_path)])
     assert rc == 1
     assert "ready to launch" not in capsys.readouterr().out.lower()
 
 
-def test_dispatch_folder_subcommand_engage_demo_never_prints_ready_message(
+def test_dispatch_folder_subcommand_onboard_demo_never_prints_ready_message(
     tmp_path, monkeypatch, capsys
 ):
     import install_helper as ih
@@ -5771,14 +6266,15 @@ def test_dispatch_folder_subcommand_engage_demo_never_prints_ready_message(
     monkeypatch.setattr(
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 0
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(tmp_path), "--demo"])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(tmp_path), "--demo"])
     assert rc == 0
     assert "ready to launch" not in capsys.readouterr().out.lower()
 
 
-def test_dispatch_folder_subcommand_onboard_is_identical_to_engage(tmp_path, monkeypatch, capsys):
-    """2026-08-07 user request: 'onboard' does exactly the same thing as 'engage' - same
-    code path, same behaviour, just a different name for a different mental model."""
+def test_dispatch_folder_subcommand_onboard_still_sets_up(tmp_path, monkeypatch, capsys):
+    """'onboard' is the SETUP word. It and 'engage' were identical (2026-08-07) until
+    2026-08-19, when 'engage' was moved to the launch path because it read as the
+    opposite of /engage in a session; onboard kept this behaviour unchanged."""
     import install_helper as ih
 
     calls = []
@@ -5830,7 +6326,7 @@ def test_dispatch_engage_prints_warning_for_home_directory(monkeypatch, tmp_path
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 0
     )
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    rc = ih._dispatch_folder_subcommand(["engage", str(tmp_path)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(tmp_path)])
     assert rc == 0
     out = capsys.readouterr().out
     assert "HOME directory" in out
@@ -5845,7 +6341,7 @@ def test_dispatch_engage_no_warning_for_ordinary_project(tmp_path, monkeypatch, 
     monkeypatch.setattr(
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 0
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(project)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(project)])
     assert rc == 0
     out = capsys.readouterr().out
     assert "Ctrl-C" not in out
@@ -5861,7 +6357,7 @@ def test_dispatch_engage_ready_message_names_the_resolved_folder(tmp_path, monke
     monkeypatch.setattr(
         ih, "run_configure", lambda target, style, mm, assume_yes=False, demo=False: 0
     )
-    rc = ih._dispatch_folder_subcommand(["engage", str(project)])
+    rc = ih._dispatch_folder_subcommand(["onboard", str(project)])
     assert rc == 0
     out = capsys.readouterr().out
     assert f"run `claude` from {project.resolve()}" in out
@@ -5879,9 +6375,16 @@ def test_main_dispatches_folder_subcommand_before_argparse(monkeypatch):
 # --- reorganised menu / submenus --------------------------------------------------------------
 
 
-def test_top_level_menu_actions_are_the_expected_four():
+def test_top_level_menu_actions_are_the_expected_set():
     """2026-08-17 restructure: manage-engagements retired (folder subcommands carry it),
-    alias moved under Advanced as the two-option manager."""
+    alias moved under Advanced as the two-option manager. 2026-08-18: 'Help: using the
+    plugin' (Morgan's narrative) joins as item 5. 2026-08-25: a quick 'update' joins as a
+    LETTER key. 2026-09-12: item 5 LEAVES - the day-to-day guide moved to the `virt-surv
+    go` menu ([h]), where it is read daily, rather than behind an installer run once. It
+    was the last number, so nothing had to be renumbered to remove it. 2026-09-15 (owner
+    request): 'u' LEAVES too - the quick-update code itself is untouched and still
+    reachable via `install_helper.py update` and the launcher's automatic update offer,
+    but it is no longer a menu key; option 1 ('full') is the only route from here now."""
     from install_helper import MENU_ACTIONS
 
     assert MENU_ACTIONS == {
@@ -5891,6 +6394,24 @@ def test_top_level_menu_actions_are_the_expected_four():
         "4": "advanced",
         "q": "quit",
     }
+
+
+def test_adding_a_menu_entry_never_renumbers_the_existing_ones():
+    """The update entry was first added as "2", which shifted everything below it. The
+    scripted menu tests immediately began selecting different actions than they meant to -
+    one landed on the update step itself and ran live git operations until the suite hung.
+
+    Renumbering a menu silently re-points every stored keystroke: in tests, in
+    documentation, and in a user's muscle memory. New entries take letters."""
+    from install_helper import MENU_ACTIONS
+
+    for key, action in (
+        ("1", "full"),
+        ("2", "configure"),
+        ("3", "diagnostics"),
+        ("4", "advanced"),
+    ):
+        assert MENU_ACTIONS[key] == action, f"option {key} moved - that breaks stored keystrokes"
 
 
 def test_diagnostics_submenu_full_mapping():
@@ -5914,14 +6435,22 @@ def test_advanced_submenu_full_mapping():
     assert _ADVANCED_ACTIONS == {
         "1": "setup",
         "2": "statusline",
-        "3": "formats",
-        "4": "model",
-        "5": "demo",
-        "6": "machinedefaults",
-        "7": "dashboard",
-        "8": "fixbashrc",
-        "9": "cleanplugincache",
-        "10": "aliasmanage",
+        # "formats" (Preferences for one project) left the menu on 2026-09-12 (owner: "it
+        # is configured without issue from virt-surv go, we do not need it in virt-surv").
+        # The SUBSET is still there and still tested - only the door is gone - and the
+        # items below closed the gap, as the Demo removal did the day before.
+        "3": "model",
+        "4": "machinedefaults",
+        "5": "dashboard",
+        "6": "fixbashrc",
+        "7": "cleanplugincache",
+        "8": "aliasmanage",
+        "9": "gitbashperf",
+        "10": "codeintel",
+        "11": "extensions",
+        "12": "reprobe",
+        "13": "relocate",
+        "14": "osvdb",
         "b": "back",
     }
 
@@ -5937,7 +6466,7 @@ def test_choose_submenu_divider_row_not_selectable_and_not_counted_in_error_rang
 
     # "" (the divider row's own key) is never a valid answer, matching every other
     # invalid input - but empty input is ALSO how "back" is spelled (a bare Enter), so
-    # use a genuinely out-of-range answer ("9") to exercise the retry/error path
+    # use a out-of-range answer ("9") to exercise the retry/error path
     # without also exiting the menu.
     answers = iter(["9", "1"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
@@ -5977,7 +6506,7 @@ def test_choose_action_resolves_through_diagnostics_submenu(monkeypatch):
 def test_choose_action_resolves_through_advanced_submenu(monkeypatch):
     import install_helper as ih
 
-    answers = iter(["4", "4"])  # Advanced -> Morgan's model only
+    answers = iter(["4", "3"])  # Advanced -> Morgan's model only
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert ih.choose_action(ih.Style(False)) == "model"
 
@@ -5988,7 +6517,7 @@ def test_choose_action_configure_direct_and_aliasmanage_via_advanced(monkeypatch
     monkeypatch.setattr("builtins.input", lambda prompt="": "2")
     assert ih.choose_action(ih.Style(False)) == "configure"
 
-    answers = iter(["4", "10"])  # Advanced -> Manage the alias
+    answers = iter(["4", "8"])  # Advanced -> Manage the alias
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert ih.choose_action(ih.Style(False)) == "aliasmanage"
 
@@ -5996,11 +6525,35 @@ def test_choose_action_configure_direct_and_aliasmanage_via_advanced(monkeypatch
 def test_run_alias_manage_register_path_delegates_to_setup_alias(monkeypatch, capsys):
     import install_helper as ih
 
+    questions = ih._import_from_scripts("questions")
+
     calls = []
     monkeypatch.setattr(ih, "run_setup_alias", lambda *a, **k: calls.append(a) or 0)
-    monkeypatch.setattr("builtins.input", lambda prompt="": "")  # blank = register (default)
+    # Answered through the framework, not by stubbing builtins.input. This test used to
+    # press blank and call it "the default", which is exactly the semantics that made
+    # blank-Enter back OUT of this screen (2026-08-30) - there is no default any more,
+    # only a choice or a cancel.
+    asker = questions.scripted(["1"])
+    monkeypatch.setattr(ih, "_ask", lambda: asker)
     assert ih.run_alias_manage(ih.Style(False), ih.marks()) == 0
     assert len(calls) == 1
+    assert asker.asked[0].title == "Manage the 'virt-surv' alias"
+
+
+def test_run_alias_manage_leaves_without_touching_anything(monkeypatch):
+    """The bug in one line: backing out of this screen must register nothing.
+
+    It shipped as blank-Enter registering the alias, because "" from a prompt (take the
+    default) and "" from a screen (I left) are the same string. There is no string now."""
+    import install_helper as ih
+
+    questions = ih._import_from_scripts("questions")
+
+    calls = []
+    monkeypatch.setattr(ih, "run_setup_alias", lambda *a, **k: calls.append(a) or 0)
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted([None]))  # None = they left
+    assert ih.run_alias_manage(ih.Style(False), ih.marks()) == 0
+    assert calls == [], "cancelling must not register the alias"
 
 
 def test_run_alias_manage_change_command_saves_and_offers_refresh(tmp_path, monkeypatch, capsys):
@@ -6013,8 +6566,9 @@ def test_run_alias_manage_change_command_saves_and_offers_refresh(tmp_path, monk
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     refreshed = []
     monkeypatch.setattr(ih, "run_setup_alias", lambda *a, **k: refreshed.append(k) or 0)
-    answers = iter(["2"])
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers, ""))
+    questions = ih._import_from_scripts("questions")
+
+    monkeypatch.setattr(ih, "_ask", lambda: questions.scripted(["2"]))
     monkeypatch.setattr(ih, "ask", lambda *a, **k: "cc")
     monkeypatch.setattr(ih, "confirm", lambda *a, **k: True)
     assert ih.run_alias_manage(ih.Style(False), ih.marks()) == 0
@@ -6223,8 +6777,34 @@ def test_run_clean_plugin_cache_falls_back_to_newest_when_registry_missing(tmp_p
 
     rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
     assert rc == 0
-    assert not old.exists()
+    # The SELECTION is still the newest-looking version, which is what this test is named
+    # for. What changed on 2026-09-10 (owner decision) is that --yes no longer carries the
+    # deletion through on that guess: everywhere else the active install is confirmed
+    # first, and these are removed outright rather than moved, so the mistake does not
+    # undo. With no way to ask in a non-interactive test, nothing is removed.
+    assert old.exists(), "deleted on an unconfirmed guess under --yes"
     assert newer.is_dir()
+
+
+def test_clean_plugin_cache_still_removes_unattended_when_the_active_install_is_known(
+    tmp_path, monkeypatch
+):
+    """The other half of that decision: --yes keeps working where the answer is CONFIRMED.
+    Asking on a guess is the narrow case, not a blanket retreat from unattended cleanup."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path))
+    base = tmp_path / ".claude" / "plugins" / "cache" / "mkt" / "compliance-surveillance-team"
+    old, active = base / "0.22.0", base / "0.33.62"
+    _make_fake_plugin_install(old)
+    _make_fake_plugin_install(active)
+    monkeypatch.setattr(ih, "_active_plugin_install_path", lambda *a, **k: active)
+
+    rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
+
+    assert rc == 0
+    assert not old.exists()
+    assert active.is_dir()
 
 
 def test_run_clean_plugin_cache_declined_removes_nothing(tmp_path, monkeypatch):
@@ -6424,9 +7004,9 @@ def test_menu_loops_back_and_runs_a_second_action_before_quit(monkeypatch, tmp_p
         "run_alias_manage",
         lambda style, mm, assume_yes=False, demo=False, repo_hint=None: calls.append("alias") or 0,
     )
-    # 4,10 = Advanced -> Manage the alias, loop back, 2 = Configure, answer the
+    # 4,8 = Advanced -> Manage the alias, loop back, 2 = Configure, answer the
     # directory prompt, loop back again, then exhausted answers feed "q".
-    _menu_session(monkeypatch, tmp_path, ["4", "10", "2", str(tmp_path)])
+    _menu_session(monkeypatch, tmp_path, ["4", "8", "2", str(tmp_path)])
     rc = ih.main([])
     assert rc == 0
     assert calls == ["alias", "configure"]  # BOTH ran, in order, in one session
@@ -6442,7 +7022,7 @@ def test_menu_shows_again_after_an_action_completes(monkeypatch, tmp_path, capsy
         "run_alias_manage",
         lambda style, mm, assume_yes=False, demo=False, repo_hint=None: 0,
     )
-    _menu_session(monkeypatch, tmp_path, ["4", "10"])  # Advanced -> alias, exhausted -> "q"
+    _menu_session(monkeypatch, tmp_path, ["4", "8"])  # Advanced -> alias, exhausted -> "q"
     ih.main([])
     out = capsys.readouterr().out
     assert out.count("What can I do for you?") == 2  # once before "4", once before "q"
@@ -6458,7 +7038,11 @@ def test_invalid_menu_choice_reprompts_without_redrawing_menu(monkeypatch, tmp_p
     ih.main([])
     out = capsys.readouterr().out
     assert out.count("What can I do for you?") == 1  # drawn once, not once per bad keystroke
-    assert out.count("1-4 or q, please.") == 2  # one error per invalid attempt
+    # Derived from MENU_ACTIONS now, so it names every valid key. "u" (update) was removed
+    # from the menu 2026-09-15 (owner request) - it must not appear here either, since the
+    # hint would otherwise offer a key the menu no longer accepts.
+    assert out.count("1-4, q, please.") == 2  # one error per invalid attempt
+    assert "u" not in ih._menu_key_hint()
 
 
 # --- --demo must cover the WHOLE menu session, every action, not just one path ---------------
@@ -6496,14 +7080,17 @@ def test_demo_flag_protects_every_action_in_one_session(monkeypatch, tmp_path, c
         lambda target, style, mm, assume_yes=False, demo=False: configure_calls.append(demo) or 0,
     )
     # "2" = Configure (free-function path), directory prompt, loop back,
-    # "4","3" = Advanced -> Project preferences (Installer subset "formats"), loop back, "q".
+    # "4","3" = Advanced -> Morgan's model (Installer subset "model"), loop back, "q".
+    # It was Project preferences ("formats") until that item left the submenu on
+    # 2026-09-12; any Installer subset proves the same thing, which is that --demo reaches
+    # the Installer path as well as the free-function one.
     _menu_session(monkeypatch, tmp_path, ["2", str(tmp_path), "4", "3", "q"])
     rc = ih.main(["--demo"])
     assert rc == 0
     assert configure_calls == [True]  # demo threaded to the free-function path
     # demo threaded to the Installer path, AND run_cmd was swapped to the demo runner
     # for the duration of that construction+run.
-    assert installer_calls == [("formats", True, True)]
+    assert installer_calls == [("model", True, True)]
 
 
 def test_demo_menu_selection_is_one_shot_not_sticky(monkeypatch, tmp_path):
@@ -6533,9 +7120,9 @@ def test_demo_menu_selection_is_one_shot_not_sticky(monkeypatch, tmp_path):
             called_demo_values.append(demo) or 0
         ),
     )
-    # 4,5 = Advanced -> Demo (one-shot full-flow preview via the FakeInstaller), loop
+    # 4,4 = Advanced -> an Installer-subset item (run through the FakeInstaller), loop
     # back, 2 = Configure, directory prompt, loop back, then exhausted -> "q".
-    _menu_session(monkeypatch, tmp_path, ["4", "5", "2", str(tmp_path)])
+    _menu_session(monkeypatch, tmp_path, ["4", "4", "2", str(tmp_path)])
     ih.main([])
     # run_configure must have been called with demo=False - the earlier "Demo" menu pick
     # must not have left args.demo stuck true.
@@ -6547,7 +7134,7 @@ def test_demo_menu_selection_is_one_shot_not_sticky(monkeypatch, tmp_path):
 
 
 def test_review_tools_matches_tool_output_checks():
-    """_REVIEW_TOOLS and _TOOL_OUTPUT_CHECKS must name exactly the same seven tools -
+    """_REVIEW_TOOLS and _TOOL_OUTPUT_CHECKS must name exactly the same EIGHT tools -
     check-review-tools.sh's own REVIEW_TOOLS array is checked separately (bash, not
     importable here) but documents the same invariant."""
     import install_helper as ih
@@ -6705,10 +7292,12 @@ def test_run_configure_writes_review_tool_overrides(tmp_path, monkeypatch):
     # "n" to "use recommended settings?" (blank there would default to Yes and skip
     # every prompt below via assume_yes, defeating this test), "" enable-permissions
     # default(Y), "" env-tuning default(Y), "" beta-fields-workaround default(Y), ""
-    # docx, "" citations, "" split, "" workflow-dispatch, "" standards-critique, ""
-    # map-skeleton, "" statusline-map, "" guard_daemon (added 2026-08-12), "mypy=off"
-    # review-tools override, "" model.
-    answers = iter(["n", "", "", "", "", "", "", "", "", "", "", "", "mypy=off", ""])
+    # docx, "" citations, then "y" to the finer-preferences gate added 2026-08-28 - the
+    # six tuning questions and the review-tools override live behind it now, so a first
+    # install is two questions rather than eight. Then "" split, "" workflow-dispatch,
+    # "" standards-critique, "" map-skeleton, "" statusline-map, "" guard_daemon,
+    # "mypy=off" review-tools override, "" model.
+    answers = iter(["n", "", "", "", "", "", "y", "", "", "", "", "", "", "mypy=off", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     rc = ih.run_configure(tmp_path, ih.Style(False), ih.marks(), assume_yes=False)
     assert rc == 0
@@ -6747,8 +7336,14 @@ def test_format_preferences_step_review_tools_save_as_default(tmp_path, monkeypa
     mechanism as default_docx/default_regulatory_citations."""
     import install_helper as ih
 
+    # The step hands PROJECT preferences to the launcher's settings screen now
+    # (2026-08-28) - these tests cover the FALLBACK tier, which is what runs when the
+    # launcher cannot be started, so the handover is stubbed out as unavailable.
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda target, style: None)
+
     project = tmp_path / "proj"
     project.mkdir()
+    _pick_typed_path(monkeypatch, ih)
     monkeypatch.setattr(ih, "ask", lambda *a, **k: str(project))
     monkeypatch.setattr(ih, "confirm", _confirm_by_prompt({"docx": False, "citations": True}))
     monkeypatch.setattr(ih, "_ask_review_tool_overrides", lambda *a, **k: {"gitleaks": "off"})
@@ -6846,7 +7441,7 @@ def test_selftest_probe_bandit_crash_distinct_from_missed(monkeypatch, tmp_path)
 
 def test_selftest_probe_bandit_ran_but_missed_the_issue(monkeypatch, tmp_path):
     """Exit 0 (bandit's own "clean" outcome) with the planted issue absent means bandit
-    genuinely ran and missed it - a real config problem, not a crash."""
+    ran and missed it - a real config problem, not a crash."""
     import install_helper as ih
 
     monkeypatch.setattr(
@@ -6883,6 +7478,7 @@ def test_run_selftest_all_ok_returns_zero_and_writes_no_bundle(monkeypatch, tmp_
         return _proc(0, stdout="", stderr="")
 
     monkeypatch.setattr(ih.subprocess, "run", fake_run)
+    monkeypatch.setattr(ih, "_check_armed", lambda root: [("guards armed", "OK", "stubbed")])
     rc = ih.run_selftest(ih.Style(False), ih.marks())
     out = capsys.readouterr().out
     assert rc == 0
@@ -6912,6 +7508,7 @@ def test_run_selftest_failure_writes_debug_bundle(monkeypatch, tmp_path, capsys)
         return _proc(0, stdout="", stderr="")
 
     monkeypatch.setattr(ih.subprocess, "run", fake_run)
+    monkeypatch.setattr(ih, "_check_armed", lambda root: [("guards armed", "OK", "stubbed")])
     rc = ih.run_selftest(ih.Style(False), ih.marks())
     out = capsys.readouterr().out
     assert rc == 1
@@ -6936,6 +7533,7 @@ def test_run_selftest_close_gate_error_when_not_refused(monkeypatch, tmp_path, c
     monkeypatch.setattr(ih, "_check_runtime_dependencies", lambda: [])
     monkeypatch.setattr(ih.shutil, "which", lambda name: None)
     monkeypatch.setattr(ih.subprocess, "run", lambda *a, **k: _proc(0, stdout="", stderr=""))
+    monkeypatch.setattr(ih, "_check_armed", lambda root: [("guards armed", "OK", "stubbed")])
     rc = ih.run_selftest(ih.Style(False), ih.marks())
     out = capsys.readouterr().out
     assert rc == 1
@@ -6953,6 +7551,7 @@ def test_selftest_end_to_end_real_scripts(tmp_path, monkeypatch):
     if _shutil.which("bandit") is None:
         pytest.skip("bandit not installed in this environment")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ih, "_check_armed", lambda root: [("guards armed", "OK", "stubbed")])
     rc = ih.run_selftest(ih.Style(False), ih.marks())
     assert rc == 0
     assert not list(tmp_path.glob("virt-surv-selftest-*.txt"))
@@ -7021,60 +7620,100 @@ def test_run_env_check_folds_in_synthetic_engagement(monkeypatch, tmp_path, caps
     assert "Summary" in out  # the new scoreboard is present too
 
 
-# --- hook-latency diagnostic (feeds the ADR-014 daemon decision) ---
+# --- hook-latency diagnostic (Diagnostics option 5 -> scripts/hook_latency_probe.py) ---
 
 
-def test_fmt_latency_stats_empty_list():
+def test_run_hook_latency_diagnostic_delegates_to_the_probe(monkeypatch, tmp_path, capsys):
+    """Option 5 runs scripts/hook_latency_probe.py as a subprocess with the repo as both
+    plugin root and project, a JSON file in the cwd, and the console JSON echo off (the
+    probe's own console report is what the user sees; the file carries the samples)."""
     import install_helper as ih
 
-    assert ih._fmt_latency_stats([]) == "no successful samples"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "hook_latency_probe.py").write_text("", encoding="utf-8")
+    (tmp_path / ".claude" / "hooks").mkdir(parents=True)
+    (tmp_path / ".claude" / "hooks" / "run-guard.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: tmp_path)
+    calls = []
+
+    def fake_run(argv, **kw):
+        calls.append((argv, kw))
+        return _proc(0)
+
+    monkeypatch.setattr(ih.subprocess, "run", fake_run)
+    rc = ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
+    assert rc == 0
+    assert len(calls) == 1
+    argv, kw = calls[0]
+    assert argv[0] == ih.sys.executable
+    assert argv[1] == str(tmp_path / "scripts" / "hook_latency_probe.py")
+    assert argv[argv.index("--plugin-root") + 1] == str(tmp_path)
+    assert argv[argv.index("--project-dir") + 1] == str(tmp_path)
+    json_arg = argv[argv.index("--json") + 1]
+    assert json_arg.startswith(str(tmp_path / "virt-surv-hook-latency-"))
+    assert json_arg.endswith(".json")
+    assert "--quiet-json" in argv
+    assert kw["cwd"] == str(tmp_path)
+    assert "capture_output" not in kw  # the probe's console report streams to the user
+    out = capsys.readouterr().out
+    assert "Hook timing" in out
+    assert "hand this back whole" in out
 
 
-def test_fmt_latency_stats_all_failed():
+def test_run_hook_latency_diagnostic_relays_a_probe_failure(monkeypatch, tmp_path, capsys):
     import install_helper as ih
 
-    assert ih._fmt_latency_stats([None, None]) == "no successful samples (2 failed/timed out)"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "hook_latency_probe.py").write_text("", encoding="utf-8")
+    (tmp_path / ".claude" / "hooks").mkdir(parents=True)
+    (tmp_path / ".claude" / "hooks" / "run-guard.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: tmp_path)
+    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(2))
+    assert ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path)) == 1
+    monkeypatch.setattr(ih.subprocess, "run", _timeout_runner)
+    assert ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path)) == 1
+    assert "did not complete" in capsys.readouterr().out
 
 
-def test_fmt_latency_stats_mixed_reports_min_median_max_and_dropped_count():
+def test_run_hook_latency_diagnostic_skips_when_probe_or_launcher_missing(
+    monkeypatch, tmp_path, capsys
+):
+    """No probe or no launcher under the resolved root: say so and return 0, never spawn.
+    A plugin checkout that predates the probe must not turn a diagnostic into an error."""
     import install_helper as ih
 
-    detail = ih._fmt_latency_stats([0.1, 0.2, 0.3, None])
-    assert "min=100ms" in detail
-    assert "median=200ms" in detail
-    assert "max=300ms" in detail
-    assert "n=3" in detail
-    assert "1 failed/timed out" in detail
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: tmp_path)
+
+    def boom(argv, **kw):
+        raise AssertionError("nothing should be spawned")
+
+    monkeypatch.setattr(ih.subprocess, "run", boom)
+    rc = ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
+    assert rc == 0
+    assert "nothing to measure" in capsys.readouterr().out
+    assert not list(tmp_path.glob("virt-surv-hook-latency-*"))
 
 
-def test_trend_verdict_skips_with_too_few_samples():
+def test_diagnostics_menu_lists_hook_timing_above_the_prototype_divider():
+    """Owner ruling 2026-09-14: the hook latency probe is a first-class diagnostic. Its row
+    sits with the checks a normal user sees, above the internal/prototype divider, under
+    the same key (5) as before so stored keystrokes and _DIAGNOSTICS_ACTIONS still agree."""
     import install_helper as ih
 
-    status, detail = ih._trend_verdict([0.1, 0.2])
-    assert status == "SKIP"
-    assert "not enough" in detail
-
-
-def test_trend_verdict_detects_one_time_cache_pattern():
-    """First call much slower than the rest -> consistent with a one-time AV/EDR trust
-    cache, NOT per-process scanning - status OK (a cheaper fix than the daemon may exist)."""
-    import install_helper as ih
-
-    status, detail = ih._trend_verdict([0.5, 0.05, 0.04, 0.06, 0.05])
-    assert status == "OK"
-    assert "trust/scan cache" in detail
-    assert "ADR-014" in detail
-
-
-def test_trend_verdict_detects_flat_per_process_pattern():
-    """No meaningful drop-off -> consistent with per-process scanning regardless of
-    repetition - status WARN (the signal the daemon proposal is actually aimed at)."""
-    import install_helper as ih
-
-    status, detail = ih._trend_verdict([0.5, 0.48, 0.51, 0.49, 0.5])
-    assert status == "WARN"
-    assert "no meaningful drop-off" in detail
-    assert "daemon proposal" in detail
+    source = Path(ih.__file__).read_text(encoding="utf-8")
+    label_at = source.index('("5", "Hook timing (why are Bash/Read calls slow?)")')
+    # Option 7 joined the user-facing rows on 2026-09-14 (it now runs against the real
+    # project and captures the daemon's death); key 7 is unchanged, only its row moved.
+    daemon_start_at = source.index("\"Why won't the guard daemon start (in this project")
+    divider_at = source.index('("", "-- internal / prototype diagnostics --")')
+    daemon_row_at = source.index('("6", "Guard daemon prototype test')
+    assert label_at < daemon_start_at < divider_at < daemon_row_at
+    assert ih._DIAGNOSTICS_ACTIONS["5"] == "hooklatency"
+    assert ih._DIAGNOSTICS_ACTIONS["6"] == "adr014smoke"
+    assert ih._DIAGNOSTICS_ACTIONS["7"] == "daemonstart"
 
 
 def test_resolve_sh_env_var_points_directly_at_sh(monkeypatch, tmp_path):
@@ -7149,40 +7788,13 @@ def test_resolve_sh_returns_none_when_nothing_resolves(monkeypatch):
     assert ih._resolve_sh() is None
 
 
-def test_measure_repeated_returns_n_samples_all_successful(monkeypatch):
-    import install_helper as ih
-
-    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(0))
-    samples = ih._measure_repeated(lambda: (["true"], {}), n=5)
-    assert len(samples) == 5
-    assert all(s is not None and s >= 0 for s in samples)
-
-
-def test_measure_repeated_records_none_on_timeout(monkeypatch):
-    import install_helper as ih
-
-    monkeypatch.setattr(ih.subprocess, "run", _timeout_runner)
-    samples = ih._measure_repeated(lambda: (["true"], {}), n=3)
-    assert samples == [None, None, None]
-
-
-def test_measure_concurrent_returns_n_samples_and_a_total(monkeypatch):
-    import install_helper as ih
-
-    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(0))
-    samples, total = ih._measure_concurrent(lambda: (["true"], {}), n=6)
-    assert len(samples) == 6
-    assert all(s is not None for s in samples)
-    assert total >= 0
-
-
 def test_run_adr014_smoke_test_returns_none_when_spike_absent(tmp_path, monkeypatch):
     """A repo checkout without docs/internal/adr-014-spike/ (predates it, or the spike
     was removed) must SKIP, not error - same "absent prerequisite" posture as every
     other diagnostic in this file. tmp_path must actually satisfy looks_like_repo()
     (.git + .claude-plugin/plugin.json) - otherwise _resolve_repo_root rejects it as a
     candidate entirely and falls through to its own __file__-parent fallback, which is
-    unconditionally a real repo (THIS checkout) with the spike genuinely present -
+    unconditionally a real repo (THIS checkout) with the spike present -
     silently testing the wrong repo instead of skipping. _isolate_home also needed:
     without it, the load_config(...).get("repo_path") candidate in between can still
     point at this machine's real clone if it has ever been configured here."""
@@ -7313,6 +7925,8 @@ def test_run_daemon_start_diagnostic_full_success_against_a_real_stub_daemon(
     monkeypatch.chdir(tmp_path)  # the debug bundle writes to Path.cwd() - keep it in tmp_path
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()
+    # Check C verifies the module root carries the dispatcher the daemon imports.
+    (scripts_dir / "bash_hook_dispatcher.py").write_text("", encoding="utf-8")
     stub = scripts_dir / "guard_daemon.py"
     stub.write_text(
         "import json, socket, sys, threading, time\n"
@@ -7335,97 +7949,591 @@ def test_run_daemon_start_diagnostic_full_success_against_a_real_stub_daemon(
         "    conn.close()\n"
         "t = threading.Thread(target=serve, daemon=True)\n"
         "t.start()\n"
-        "time.sleep(3)\n",
+        # Long enough to outlive Check C's persist wait; the diagnostic kills the scratch
+        # daemon itself once it has seen it survive (2026-09-14).
+        "time.sleep(20)\n",
         encoding="utf-8",
     )
 
-    rc = ih.run_daemon_start_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
+    # Check D does a real, job-object-dependent spawn (CREATE_BREAKAWAY_FROM_JOB on Windows).
+    # A CI Windows runner sits in a confining job that legitimately refuses breakaway - which
+    # is exactly the failure Check D exists to report, but it would flip THIS check's exit code
+    # on that one platform. This test is the A/B/C + reporting-mechanics end-to-end; Check D's
+    # own behaviour is covered by the stubbed test_check_d_* tests below, so here it is pinned
+    # to a controlled OK to keep the end-to-end deterministic on every platform.
+    def _stub_check_d(style, record, *a, **k):
+        record(
+            "verdict (chain): persisted-after-parent-exit",
+            "OK",
+            "pinned for the end-to-end mechanics test; real behaviour has its own tests",
+        )
+        return {"kind": "persisted-after-parent-exit", "status": "OK", "headline": "", "fix": ""}
+
+    monkeypatch.setattr(ih, "_daemon_parent_chain_check", _stub_check_d)
+
+    rc = ih.run_daemon_start_diagnostic(
+        ih.Style(False), ih.marks(), repo_hint=str(tmp_path), persist_seconds=1.0
+    )
     out = capsys.readouterr().out
     assert rc == 0
     assert "foreground daemon spawn: port file appeared" in out
     assert "foreground daemon responds" in out
     assert "'exit_code': 0" in out
     assert "detached daemon spawn: port file appeared" in out
+    # Check C ran against the real project (cwd = tmp_path), reached the scratch daemon and
+    # saw it persist; the scratch state was removed afterwards.
+    assert "Check C" in out
+    assert "verdict: persisted" in out
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-*"))
 
 
-def test_run_hook_latency_diagnostic_no_interpreter_skips_and_returns_1(monkeypatch, capsys):
+# --- option 7, Check C: the REAL project and the captured detached death (2026-09-14) ---
+
+
+class _FakeDaemonProcess:
+    """What Popen hands back, scripted: writes (or not) the port file at spawn, writes text to
+    the captured stderr, and dies after `dies_after` polls (None = stays alive)."""
+
+    def __init__(self, argv, kwargs, port_text, stderr_text, dies_after, exit_code=1):
+        self.pid = 4242
+        self.returncode = None
+        self.killed = False
+        self._polls = 0
+        self._dies_after = dies_after
+        self._exit_code = exit_code
+        state_root = Path(argv[3])
+        if port_text is not None:
+            (state_root / ".claude").mkdir(parents=True, exist_ok=True)
+            (state_root / ".claude" / ".guard-daemon-port").write_text(port_text, encoding="utf-8")
+        if stderr_text:
+            kwargs["stderr"].write(stderr_text)
+            kwargs["stderr"].flush()
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        self._polls += 1
+        if self._dies_after is not None and self._polls > self._dies_after:
+            self.returncode = self._exit_code
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def terminate(self):
+        self.kill()
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def _check_c_repo(tmp_path, monkeypatch):
     import install_helper as ih
 
-    monkeypatch.setattr(ih, "_check_interpreters", lambda order: ([], ""))
-    rc = ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks())
-    out = capsys.readouterr().out
-    assert rc == 1
-    assert "no working interpreter found" in out
-
-
-def test_run_hook_latency_diagnostic_missing_launcher_skips_guard_sections(
-    monkeypatch, tmp_path, capsys
-):
-    """No .claude/hooks/run-guard.sh in this repo root -> the guard-launcher and fan-out
-    sections SKIP cleanly rather than erroring - the bare cold-start + trend sections
-    still run, since they only need an interpreter, not the launcher."""
-    import install_helper as ih
-
+    _isolate_home(monkeypatch, tmp_path)
+    _make_fake_repo(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
-    _stub_interpreters(monkeypatch, ih, winner="python3")
-    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(0))
-    monkeypatch.setattr(ih.shutil, "which", lambda name: None)  # no sh, no powershell
-    rc = ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
-    out = capsys.readouterr().out
-    assert rc == 0  # SKIP is not a failure
-    assert "real guard-launcher cost" in out
-    assert "can't measure the real path" in out
-    assert list(tmp_path.glob("virt-surv-hook-latency-*.txt"))  # always written
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "guard_daemon.py").write_text("", encoding="utf-8")
+    (tmp_path / "scripts" / "bash_hook_dispatcher.py").write_text("", encoding="utf-8")
+    (tmp_path / ".claude").mkdir()
+    return ih
 
 
-def test_run_hook_latency_diagnostic_always_writes_data_file_even_when_clean(
-    monkeypatch, tmp_path, capsys
-):
-    """Unlike run_selftest's failure-only bundle, this one writes every time - the numbers
-    are the point here, not just catching errors."""
+def _run_check_c(ih, tmp_path, capsys, port_text, stderr_text, dies_after, raise_oserror=None):
+    spawned = []
+
+    def fake_popen(argv, **kwargs):
+        if raise_oserror is not None:
+            raise raise_oserror
+        proc = _FakeDaemonProcess(argv, kwargs, port_text, stderr_text, dies_after)
+        spawned.append((argv, kwargs, proc))
+        return proc
+
+    ih.subprocess.Popen = fake_popen  # restored by monkeypatch in the caller
+    rows = []
+
+    def record(label, status, detail):
+        rows.append((label, status, detail))
+        print(f"  [{status}] {label}: {detail}")
+
+    verdict = ih._daemon_real_project_check(
+        ih.Style(False),
+        record,
+        tmp_path,
+        tmp_path,
+        tmp_path / "scripts" / "guard_daemon.py",
+        persist_seconds=0.05,
+        port_wait_seconds=0.3,
+    )
+    return verdict, rows, spawned, capsys.readouterr().out
+
+
+def test_check_c_persisted_daemon_is_fine_and_scratch_is_removed(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        ih, "_daemon_answers", lambda client, root, payload: (True, "answered on port 1")
+    )
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    verdict, rows, spawned, out = _run_check_c(ih, tmp_path, capsys, "1\ntok\n", "", None)
+    assert verdict["kind"] == "persisted" and verdict["status"] == "OK"
+    assert "option 5" in verdict["fix"]
+    argv, kwargs, proc = spawned[0]
+    # production's argv shape and flags, stderr captured to a file instead of DEVNULL
+    assert argv[0] == ih.sys.executable and argv[1].endswith("guard_daemon.py")
+    assert argv[2] == str(tmp_path) and argv[3].startswith(
+        str(tmp_path / ".claude" / ".daemon-diag-")
+    )
+    assert kwargs["stdin"] is ih.subprocess.DEVNULL
+    assert kwargs["stderr"] is not ih.subprocess.DEVNULL and kwargs["stderr"] is kwargs["stdout"]
+    assert kwargs.get("start_new_session") is True or "creationflags" in kwargs
+    assert proc.killed  # the scratch daemon is not left running
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-*"))
+    statuses = dict((label, status) for label, status, _d in rows)
+    assert statuses["port file appeared"] == "OK"
+    assert statuses["process still alive after 0s"] == "OK"
+    assert statuses["verdict: persisted"] == "OK"
+    assert statuses["CLAUDE_PROJECT_DIR"] == "WARN"  # unset: the '.'-as-cwd hazard is named
+    assert "hook's own cwd" in out
+
+
+def test_check_c_vanished_daemon_reports_its_last_words(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(ih, "_daemon_answers", lambda client, root, payload: (True, "answered"))
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    verdict, rows, spawned, out = _run_check_c(
+        ih,
+        tmp_path,
+        capsys,
+        "1\ntok\n",
+        "Traceback (most recent call last):\n  File x\nKilled by policy\n",
+        1,
+    )
+    assert verdict["kind"] == "vanished" and verdict["status"] == "ERROR"
+    assert "Killed by policy" in verdict["headline"]
+    assert "costs MORE than none" in verdict["fix"]
+    assert "AV exclusion" in verdict["fix"] and '"guard_daemon": false' in verdict["fix"]
+    assert "Killed by policy" in out  # the captured stderr is printed, not swallowed
+    statuses = dict((label, status) for label, status, _d in rows)
+    assert statuses["process still alive after 0s"] == "ERROR"
+    assert statuses["captured stderr"] == "ERROR"
+
+
+def test_check_c_never_started_shows_the_captured_error(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    verdict, rows, spawned, out = _run_check_c(
+        ih, tmp_path, capsys, None, "PermissionError: [Errno 13] Permission denied: '.claude'\n", 0
+    )
+    assert verdict["kind"] == "never-started"
+    assert "Permission denied" in verdict["headline"]
+    assert "not writable" in verdict["fix"]
+    assert "Permission denied" in out
+
+
+def test_check_c_spawn_failure_is_surfaced(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    verdict, rows, spawned, out = _run_check_c(
+        ih, tmp_path, capsys, None, "", None, raise_oserror=OSError(5, "Access is denied")
+    )
+    assert verdict["kind"] == "spawn-failed"
+    assert "Access is denied" in verdict["headline"]
+    assert "swallows this exception" in verdict["fix"]
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-*"))
+
+
+def test_check_c_port_file_the_client_cannot_read_is_a_mismatch(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    # a port file the inline reader cannot parse stands for one the client will not accept
+    verdict, rows, spawned, out = _run_check_c(ih, tmp_path, capsys, "not-a-port\n", "", None)
+    assert verdict["kind"] == "mismatch" and verdict["status"] == "ERROR"
+    assert "cannot read it back" in verdict["headline"]
+    assert "owner" in verdict["fix"]
+
+
+def test_check_c_names_crossed_roots_and_the_backoff_marker(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(other))
+    plugin = tmp_path / "plugin-cache"
+    plugin.mkdir()  # no scripts/ inside: the misresolved plugin root
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin))
+    (tmp_path / ".claude" / ".guard-daemon-start-backoff").write_text("3", encoding="utf-8")
+    monkeypatch.setattr(ih, "_daemon_answers", lambda client, root, payload: (True, "answered"))
+    monkeypatch.setattr(ih.subprocess, "Popen", None)
+    verdict, rows, spawned, out = _run_check_c(ih, tmp_path, capsys, "1\ntok\n", "", None)
+    by_label = {label: (status, detail) for label, status, detail in rows}
+    assert by_label["CLAUDE_PROJECT_DIR"][0] == "WARN"
+    assert (
+        str(other) in by_label["CLAUDE_PROJECT_DIR"][1]
+        and str(tmp_path) in by_label["CLAUDE_PROJECT_DIR"][1]
+    )
+    assert by_label["CLAUDE_PLUGIN_ROOT"][0] == "ERROR"
+    assert "root mismatch" in by_label["CLAUDE_PLUGIN_ROOT"][1]
+    assert by_label["daemon start back-off marker"][0] == "WARN"
+    assert "streak 3" in by_label["daemon start back-off marker"][1]
+
+
+@pytest.mark.parametrize(
+    "spawn_error, port, alive, code, err, read_ok, kind, fix_hint",
+    [
+        (OSError("boom"), False, False, None, "", False, "spawn-failed", "swallows"),
+        (None, True, True, None, "", True, "persisted", "option 5"),
+        (None, True, True, None, "", False, "mismatch", "owner"),
+        (None, True, False, 1, "", False, "vanished", "costs MORE than none"),
+        (None, False, False, 1, "", False, "vanished", "job-object"),
+        (None, False, False, 1, "OSError: [WinError 10013] bind", False, "never-started", "bind"),
+        (
+            None,
+            False,
+            False,
+            1,
+            "ModuleNotFoundError: No module named 'scripts'",
+            False,
+            "never-started",
+            "root-mismatch",
+        ),
+        (
+            None,
+            False,
+            False,
+            1,
+            "RuntimeError: something else",
+            False,
+            "never-started",
+            "captured stderr",
+        ),
+        (None, False, False, None, "", False, "never-started", "longer wait"),
+    ],
+)
+def test_classify_daemon_persistence(spawn_error, port, alive, code, err, read_ok, kind, fix_hint):
     import install_helper as ih
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
-    _stub_interpreters(monkeypatch, ih, winner="python3")
-    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(0))
-    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
-    ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
-    files = list(tmp_path.glob("virt-surv-hook-latency-*.txt"))
-    assert len(files) == 1
-    content = files[0].read_text(encoding="utf-8")
-    assert "hook-latency diagnostic" in content
-    assert "ADR-014" in content
+    verdict = ih._classify_daemon_persistence(spawn_error, port, alive, code, err, read_ok, 5.0)
+    assert verdict["kind"] == kind
+    assert verdict["status"] == ("OK" if kind == "persisted" else "ERROR")
+    assert fix_hint in verdict["fix"]
 
 
-def test_run_hook_latency_diagnostic_measures_real_launcher_when_present(
-    monkeypatch, tmp_path, capsys
-):
-    """With a resolvable sh and a present run-guard.sh/dispatcher, the guard-launcher and
-    concurrent fan-out sections actually run (not just SKIP) - confirms the wiring reaches
-    the real-path branch, not just the missing-launcher fallback tested above."""
+# --- option 7, Check D: the real parent chain and the job object (2026-09-14) ---
+
+_JOB_CONFINED = {
+    "in_job": True,
+    "limit_flags": 0x2000,
+    "breakaway_ok": False,
+    "kill_on_job_close": True,
+}
+_JOB_FREE = {"in_job": False, "limit_flags": 0, "breakaway_ok": True, "kill_on_job_close": False}
+_JOB_NA = {"in_job": None, "note": "Windows job objects only"}
+
+
+def test_job_object_facts_off_windows_never_raises(monkeypatch):
+    """Off Windows there is no job object; the reader must say so and never raise."""
     import install_helper as ih
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
-    hooks_dir = tmp_path / ".claude" / "hooks"
-    hooks_dir.mkdir(parents=True)
-    (hooks_dir / "run-guard.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    scripts_dir = tmp_path / "scripts"
-    scripts_dir.mkdir()
-    (scripts_dir / "bash_hook_dispatcher.py").write_text("", encoding="utf-8")
-    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ih.sys, "platform", "linux")
+    facts = ih._job_object_facts()
+    assert facts["in_job"] is None
+    assert "Windows job objects only" in facts["note"]
 
-    _stub_interpreters(monkeypatch, ih, winner="python3")
-    monkeypatch.setattr(ih.subprocess, "run", lambda argv, **kw: _proc(0))
-    monkeypatch.setattr(ih.shutil, "which", lambda name: "/bin/sh" if name == "sh" else None)
-    rc = ih.run_hook_latency_diagnostic(ih.Style(False), ih.marks(), repo_hint=str(tmp_path))
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "Real guard-launcher end to end" in out
-    assert "Concurrent fan-out simulation" in out
-    assert "guard overhead beyond bare interpreter" in out
+
+@pytest.mark.parametrize(
+    "spawn_error, port, alive, answered, err, job, kind, status, fix_hint",
+    [
+        # the spawn was refused by a job that forbids breakaway: production's swallowed OSError
+        (
+            "OSError: [WinError 5] Access is denied (errno=13, winerror=5)",
+            False,
+            False,
+            False,
+            "",
+            _JOB_CONFINED,
+            "breakaway-refused",
+            "ERROR",
+            "CREATE_BREAKAWAY_FROM_JOB is refused",
+        ),
+        # a spawn failure that is not a breakaway refusal stays the generic spawn-failed
+        (
+            "OSError: [Errno 2] No such file or directory",
+            False,
+            False,
+            False,
+            "",
+            _JOB_FREE,
+            "spawn-failed",
+            "ERROR",
+            "swallows this exception",
+        ),
+        # a refused-looking error but no job facts to confirm breakaway: still generic
+        (
+            "OSError: [WinError 5] Access is denied",
+            False,
+            False,
+            False,
+            "",
+            _JOB_NA,
+            "spawn-failed",
+            "ERROR",
+            "swallows this exception",
+        ),
+        # the daemon outlived its short-lived parent and answered: the good case
+        (
+            None,
+            True,
+            True,
+            True,
+            "",
+            _JOB_NA,
+            "persisted-after-parent-exit",
+            "OK",
+            "not the problem",
+        ),
+        # alive but the client cannot reach it
+        (
+            None,
+            True,
+            True,
+            False,
+            "",
+            _JOB_NA,
+            "alive-but-unreachable",
+            "ERROR",
+            "loopback connection refused",
+        ),
+        # wrote its port file then died with the parent: a kill-on-close job
+        (
+            None,
+            True,
+            False,
+            False,
+            "Killed by policy\n",
+            _JOB_CONFINED,
+            "died-with-parent",
+            "ERROR",
+            "costs more than none",
+        ),
+        # nothing at all after the parent exited
+        (
+            None,
+            False,
+            False,
+            False,
+            "",
+            _JOB_NA,
+            "never-started",
+            "ERROR",
+            "job object or endpoint security",
+        ),
+    ],
+)
+def test_classify_parent_chain(
+    spawn_error, port, alive, answered, err, job, kind, status, fix_hint
+):
+    import install_helper as ih
+
+    verdict = ih._classify_parent_chain(spawn_error, port, alive, answered, err, job)
+    assert verdict["kind"] == kind
+    assert verdict["status"] == status
+    assert fix_hint.lower() in verdict["fix"].lower()
+
+
+def _run_check_d(
+    ih,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    *,
+    job,
+    spawn_answer,
+    port_text,
+    pid_alive,
+    answered,
+    stderr_text="",
+):
+    """Drive _daemon_parent_chain_check with the intermediate spawn and the job reader stubbed,
+    so every verdict is reachable without a real Windows box or a real job object."""
+
+    def fake_run(argv, **kwargs):
+        daemon_argv = json.loads(argv[3])
+        log_path = Path(argv[4])
+        scratch = Path(daemon_argv[3])
+        if spawn_answer.get("error"):
+            return SimpleNamespace(stdout=json.dumps(spawn_answer), stderr="", returncode=0)
+        if port_text is not None:
+            port_file = scratch / ".claude" / ".guard-daemon-port"
+            port_file.parent.mkdir(parents=True, exist_ok=True)
+            port_file.write_text(port_text, encoding="utf-8")
+        if stderr_text:
+            log_path.write_text(stderr_text, encoding="utf-8")
+        return SimpleNamespace(stdout=json.dumps({"pid": 4242}), stderr="", returncode=0)
+
+    monkeypatch.setattr(ih.subprocess, "run", fake_run)
+    monkeypatch.setattr(ih, "_job_object_facts", lambda: dict(job))
+    monkeypatch.setattr(ih, "_pid_alive", lambda pid: pid_alive)
+    monkeypatch.setattr(ih, "_kill_pid", lambda pid: None)
+    monkeypatch.setattr(
+        ih, "_daemon_answers", lambda client, root, payload: (answered, f"answered={answered}")
+    )
+
+    rows = []
+
+    def record(label, status, detail):
+        rows.append((label, status, detail))
+        print(f"  [{status}] {label}: {detail}")
+
+    verdict = ih._daemon_parent_chain_check(
+        ih.Style(False),
+        record,
+        tmp_path,
+        tmp_path,
+        tmp_path / "scripts" / "guard_daemon.py",
+        persist_seconds=0.05,
+        port_wait_seconds=0.2,
+    )
+    return verdict, rows, capsys.readouterr().out
+
+
+def test_check_d_persisted_after_parent_exit_and_scratch_removed(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    verdict, rows, out = _run_check_d(
+        ih,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        job=_JOB_NA,
+        spawn_answer={},
+        port_text="1\ntok\n",
+        pid_alive=True,
+        answered=True,
+    )
+    assert verdict["kind"] == "persisted-after-parent-exit" and verdict["status"] == "OK"
+    statuses = dict((label, status) for label, status, _d in rows)
+    assert statuses["intermediate parent"] == "OK"
+    assert statuses["port file appeared (chain)"] == "OK"
+    assert statuses["client reaches it (chain)"] == "OK"
+    # off Windows the job row is a SKIP that names why
+    assert statuses["job object (this process)"] == "SKIP"
+    assert "Windows job objects only" in out
+    # the scratch state (and the .claude the fake repo did have) is cleaned up
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-chain-*"))
+
+
+def test_check_d_died_with_parent_reports_kill_on_close_job(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    verdict, rows, out = _run_check_d(
+        ih,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        job=_JOB_CONFINED,
+        spawn_answer={},
+        port_text="1\ntok\n",
+        pid_alive=False,
+        answered=False,
+        stderr_text="Killed by policy\n",
+    )
+    assert verdict["kind"] == "died-with-parent" and verdict["status"] == "ERROR"
+    assert "Killed by policy" in verdict["headline"]
+    assert "costs more than none" in verdict["fix"].lower()
+    by_label = {label: (status, detail) for label, status, detail in rows}
+    # the job-object facts render: in a job, breakaway NOT allowed, kill-on-close
+    assert by_label["job object (this process)"][0] == "WARN"
+    job_detail = by_label["job object (this process)"][1]
+    assert "breakaway allowed: False" in job_detail
+    assert "kill on job close: True" in job_detail
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-chain-*"))
+
+
+def test_check_d_breakaway_refused_names_the_job_policy(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    verdict, rows, out = _run_check_d(
+        ih,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        job=_JOB_CONFINED,
+        spawn_answer={
+            "error": "OSError: [WinError 5] Access is denied",
+            "errno": 13,
+            "winerror": 5,
+        },
+        port_text=None,
+        pid_alive=False,
+        answered=False,
+    )
+    assert verdict["kind"] == "breakaway-refused" and verdict["status"] == "ERROR"
+    assert "CREATE_BREAKAWAY_FROM_JOB is refused" in verdict["fix"]
+    statuses = dict((label, status) for label, status, _d in rows)
+    assert statuses["intermediate parent"] == "ERROR"
+    assert not list((tmp_path / ".claude").glob(".daemon-diag-chain-*"))
+
+
+def test_check_d_never_started_when_nothing_appears(tmp_path, monkeypatch, capsys):
+    ih = _check_c_repo(tmp_path, monkeypatch)
+    verdict, rows, out = _run_check_d(
+        ih,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        job=_JOB_FREE,
+        spawn_answer={},
+        port_text=None,
+        pid_alive=False,
+        answered=False,
+    )
+    assert verdict["kind"] == "never-started" and verdict["status"] == "ERROR"
+    statuses = dict((label, status) for label, status, _d in rows)
+    assert statuses["port file appeared (chain)"] == "ERROR"
+
+
+def test_path_zone_facts_flag_network_and_onedrive(monkeypatch, tmp_path):
+    import install_helper as ih
+
+    monkeypatch.delenv("OneDrive", raising=False)
+    monkeypatch.delenv("OneDriveCommercial", raising=False)
+    monkeypatch.delenv("OneDriveConsumer", raising=False)
+    local = {label: status for label, status, _d in ih._path_zone_facts(tmp_path)}
+    assert local["project path zone"] == "OK"
+    assert local["OneDrive-synced folder"] == "OK"
+    unc = {
+        label: (status, d)
+        for label, status, d in ih._path_zone_facts(Path("//corp-share/team/project"))
+    }
+    assert unc["project path zone"][0] == "WARN" and "UNC" in unc["project path zone"][1]
+    monkeypatch.setenv("OneDrive", str(tmp_path))
+    synced = {label: status for label, status, _d in ih._path_zone_facts(tmp_path / "proj")}
+    assert synced["OneDrive-synced folder"] == "WARN"
+    named = {
+        label: status
+        for label, status, _d in ih._path_zone_facts(Path("/home/u/OneDrive - Corp/proj"))
+    }
+    assert named["OneDrive-synced folder"] == "WARN"
+
+
+def test_claude_dir_writable_reports_missing_and_blocked(tmp_path):
+    import install_helper as ih
+
+    ok, detail = ih._claude_dir_writable(tmp_path)
+    assert ok is False and "does not exist" in detail
+    (tmp_path / ".claude").mkdir()
+    ok, detail = ih._claude_dir_writable(tmp_path)
+    assert ok is True and "accepts a new file" in detail
+    if sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        # root writes anywhere, and chmod does not remove write access on Windows (the
+        # CI leg saw the probe file land); the blocked case cannot be shown on either.
+        return
+    (tmp_path / ".claude").chmod(0o500)
+    try:
+        ok, detail = ih._claude_dir_writable(tmp_path)
+    finally:
+        (tmp_path / ".claude").chmod(0o700)
+    assert ok is False and "cannot write" in detail
 
 
 # --- enable_step delegates to run_configure (2026-08-12 consolidation) ---
@@ -7542,9 +8650,7 @@ def test_clean_plugin_cache_surfaces_and_removes_ghost_registry_installs(
     registry = tmp_path / ".claude" / "plugins" / "installed_plugins.json"
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text(
-        json.dumps(
-            {"plugins": [{"installPath": str(active)}, {"installPath": str(ghost)}]}
-        ),
+        json.dumps({"plugins": [{"installPath": str(active)}, {"installPath": str(ghost)}]}),
         encoding="utf-8",
     )
     rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
@@ -7576,9 +8682,11 @@ def test_clean_plugin_cache_keeps_an_active_but_partial_install(tmp_path, monkey
     assert ghost.exists()
 
 
-def test_clean_plugin_cache_reports_stale_registry_entries_without_touching_registry(
+def test_clean_plugin_cache_declined_repair_leaves_registry_untouched(
     tmp_path, monkeypatch, capsys
 ):
+    """2026-08-18: dead registry entries are now REPAIRABLE (see the repair tests), but a
+    declined confirm must still leave Claude Code's file exactly as it was."""
     import install_helper as ih
 
     monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path))
@@ -7587,11 +8695,12 @@ def test_clean_plugin_cache_reports_stale_registry_entries_without_touching_regi
     registry.parent.mkdir(parents=True)
     registry.write_text(json.dumps({"plugins": [{"installPath": str(gone)}]}), encoding="utf-8")
     before = registry.read_text(encoding="utf-8")
-    rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
+    monkeypatch.setattr(ih, "confirm", lambda *a, **k: False)  # human declines the repair
+    rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=False)
     out = capsys.readouterr().out
     assert rc == 0
-    assert "does not exist" in out and "reinstall" in out
-    assert registry.read_text(encoding="utf-8") == before  # report-only, never edited
+    assert "does not exist" in out
+    assert registry.read_text(encoding="utf-8") == before  # declined = untouched
 
 
 def test_clean_plugin_cache_never_offers_unattributable_dirs(tmp_path, monkeypatch, capsys):
@@ -7615,3 +8724,2410 @@ def test_clean_plugin_cache_never_offers_unattributable_dirs(tmp_path, monkeypat
     rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
     assert rc == 0
     assert other.exists()  # untouched, unmentioned as removable
+
+
+def test_the_day_to_day_guide_is_no_longer_an_installer_menu_item():
+    """It moved to `virt-surv go` on 2026-09-12 (owner: "move the working with me day to
+    day to virt-surv go... make sure this sits in textual not just showing in the
+    terminal"). What it SAYS is now tested where it lives - tests/test_launcher_tier.py -
+    and what must be true here is that the installer no longer owns a copy of it: two
+    narratives about how the team works is how they come to disagree."""
+    import install_helper as ih
+
+    assert "howto" not in ih.MENU_ACTIONS.values()
+    assert not hasattr(ih, "run_howto")
+    source = (Path(ih.__file__).resolve()).read_text(encoding="utf-8")
+    # The dispatch branch and the narrative's own opening line. Not "Morgan (PM) here" on
+    # its own: the installer's banner greets you with that too, and it is staying; and not
+    # the menu label, which the comment recording the move quotes on purpose.
+    assert 'action == "howto"' not in source
+    assert "Here's how working with the team goes" not in source, (
+        "the narrative lives in scripts/howto_text.py now"
+    )
+
+
+def test_installed_cache_note_flags_a_version_lag(tmp_path, monkeypatch):
+    """Same just-in-time check virt-surv go performs (2026-08-18): the banner reads the
+    clone, sessions load the installed cache - a differing installed version gets one
+    warning line naming both and pointing at option 1; agreement stays silent."""
+    import install_helper as ih
+
+    home = tmp_path / "home"
+    cache = home / ".claude" / "plugins" / "cache" / "team"
+    (cache / ".claude-plugin").mkdir(parents=True)
+    (cache / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "compliance-surveillance-team", "version": "0.0.1"}),
+        encoding="utf-8",
+    )
+    (home / ".claude" / "plugins").mkdir(parents=True, exist_ok=True)
+    (home / ".claude" / "plugins" / "installed_plugins.json").write_text(
+        json.dumps({"plugins": [{"installPath": str(cache)}]}), encoding="utf-8"
+    )
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    note = ih._installed_cache_note()
+    assert "installed plugin is v0.0.1" in note
+    assert "option 1" in note
+    # agreement: silent
+    clone_v = ih.installed_version(Path(ih.__file__).resolve().parent)
+    (cache / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "compliance-surveillance-team", "version": clone_v}),
+        encoding="utf-8",
+    )
+    assert ih._installed_cache_note() == ""
+
+
+def test_cleaner_repairs_dead_registry_entries(tmp_path, monkeypatch, capsys):
+    """2026-08-18 user decision: the cleaner used to report registry entries pointing at
+    nothing on disk and refuse to touch Claude Code's file. It now repairs them on
+    confirm - surgical (only this plugin's dead paths), .bak kept, atomic write."""
+    import install_helper as ih
+
+    home = tmp_path / "home"
+    reg_dir = home / ".claude" / "plugins"
+    reg_dir.mkdir(parents=True)
+    dead = str(reg_dir / "cache" / "virtual-surv-IT" / "0.22.0")
+    alive_dir = reg_dir / "cache" / "other-plugin" / "1.0.0"
+    (alive_dir / ".claude-plugin").mkdir(parents=True)
+    (alive_dir / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "other-plugin", "version": "1.0.0"}), encoding="utf-8"
+    )
+    reg = reg_dir / "installed_plugins.json"
+    reg.write_text(
+        json.dumps({"plugins": [{"installPath": dead}, {"installPath": str(alive_dir)}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "removed 1 dead entry" in out
+    data = json.loads(reg.read_text(encoding="utf-8"))
+    paths = [p.get("installPath") for p in data["plugins"]]
+    assert dead not in paths
+    assert str(alive_dir) in paths  # the other plugin's entry is untouched
+    assert (reg_dir / "installed_plugins.json.bak").is_file()  # original backed up
+
+
+def test_cleaner_demo_leaves_the_registry_alone(tmp_path, monkeypatch, capsys):
+    import install_helper as ih
+
+    home = tmp_path / "home"
+    reg_dir = home / ".claude" / "plugins"
+    reg_dir.mkdir(parents=True)
+    dead = str(reg_dir / "cache" / "virtual-surv-IT" / "0.22.0")
+    reg = reg_dir / "installed_plugins.json"
+    original = json.dumps({"plugins": [{"installPath": dead}]})
+    reg.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    rc = ih.run_clean_plugin_cache(ih.Style(False), ih.marks(), assume_yes=True, demo=True)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "would be repaired" in out
+    assert reg.read_text(encoding="utf-8") == original
+    assert not (reg_dir / "installed_plugins.json.bak").exists()
+
+
+def test_gitbash_perf_appends_gated_snippet_and_is_idempotent(tmp_path, monkeypatch, capsys):
+    """2026-08-18 corp diagnosis: Git Bash completion functions replayed through Claude
+    Code's shell snapshot cost ~6s per Bash call. The fix appends a $CLAUDECODE-gated
+    unload to the bash profile (interactive terminals untouched), versioned-marker
+    idempotent; creating a NEW .bash_profile sources ~/.profile first so an existing
+    profile chain is never shadowed."""
+    import install_helper as ih
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.chdir(tmp_path)  # not a git repo - the git-flags branch stays silent
+    rc = ih.run_gitbash_perf(ih.Style(False), ih.marks(), assume_yes=True)
+    out = capsys.readouterr().out
+    assert rc == 0
+    profile = home / ".bash_profile"
+    content = profile.read_text(encoding="utf-8")
+    assert content.startswith("[ -f ~/.profile ] && . ~/.profile\n")  # chain preserved
+    assert 'if [ -n "$CLAUDECODE" ]' in content  # gated - terminals keep completions
+    assert "complete -r" in content
+    assert "appended to" in out
+    # idempotent: second run detects the marker, writes nothing new
+    before = content
+    rc = ih.run_gitbash_perf(ih.Style(False), ih.marks(), assume_yes=True)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "already installed" in out
+    assert profile.read_text(encoding="utf-8") == before
+
+
+def test_gitbash_perf_demo_writes_nothing(tmp_path, monkeypatch, capsys):
+    import install_helper as ih
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".profile").write_text("# mine\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.chdir(tmp_path)
+    rc = ih.run_gitbash_perf(ih.Style(False), ih.marks(), assume_yes=True, demo=True)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "demo mode" in out
+    assert (home / ".profile").read_text(encoding="utf-8") == "# mine\n"
+    assert not (home / ".bash_profile").exists()
+
+
+def test_evidence_subcommand_resolves_the_active_engagement(tmp_path, monkeypatch):
+    """`virt-surv evidence` with no argument renders the ACTIVE engagement - standing in
+    your project root and typing the command should do the obvious thing (2026-08-20)."""
+    import install_helper as ih
+    from install_helper import Style, marks
+
+    project = tmp_path / "proj"
+    ws = project / "artifacts" / "thing"
+    ws.mkdir(parents=True)
+    (ws / "engagement-state.json").write_text("{}", encoding="utf-8")
+    (project / "artifacts" / ".active-engagement.json").write_text(
+        json.dumps({"slug": "thing"}), encoding="utf-8"
+    )
+    seen = {}
+
+    def _fake_run(argv, **kwargs):
+        seen["argv"] = argv
+        return subprocess.CompletedProcess(argv, 0, "evidence room: x.html", "")
+
+    monkeypatch.setattr(ih, "_check_interpreters", lambda names: ([], "python3"))
+    monkeypatch.setattr(ih.subprocess, "run", _fake_run)
+    assert ih._run_evidence_room(project, Style(False), marks()) == 0
+    assert str(ws) in seen["argv"][-1], "did not resolve the active engagement's workspace"
+
+
+def test_evidence_subcommand_explains_when_there_is_no_engagement(tmp_path, capsys):
+    import install_helper as ih
+    from install_helper import Style, marks
+
+    assert ih._run_evidence_room(tmp_path, Style(False), marks()) == 1
+    out = capsys.readouterr().out
+    assert "no engagement found" in out and "artifacts/<slug>" in out
+
+
+def test_evidence_subcommand_does_not_tick_a_disabled_project(tmp_path, monkeypatch, capsys):
+    """The gate message exits 0 (a normal outcome) but must not render as success - a
+    tick beside 'off for this project' reads as though a pack had been written."""
+    import install_helper as ih
+    from install_helper import Style, marks
+
+    ws = tmp_path / "artifacts" / "thing"
+    ws.mkdir(parents=True)
+    (ws / "engagement-state.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ih, "_check_interpreters", lambda names: ([], "python3"))
+    monkeypatch.setattr(
+        ih.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "evidence room is off", ""),
+    )
+    assert ih._run_evidence_room(ws, Style(False), marks()) == 0
+    assert "✓" not in capsys.readouterr().out
+
+
+def test_list_headlines_skips_a_placeholder_section_but_keeps_a_bare_release():
+    """2026-08-25 live report: "why does it say 2 commits and then [unreleased] rather than
+    what changed". `## [Unreleased]` is a standing placeholder here, so it was always the
+    first headline and the reader got the name of an empty section instead of the release
+    under it. The skip test is "neither a description NOR content", not "empty body": a
+    released heading carries its summary on the headline and stays news with nothing beneath.
+    """
+    from install_helper import list_headlines_between
+
+    text = (
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n_Nothing yet._\n\n"
+        "## [0.37.0] - d - Real release\n\n"
+        "## [0.36.0] - d - Local\n"
+    )
+    assert list_headlines_between(text, "0.36.0") == ["[0.37.0] - d - Real release"]
+    # A release heading with no body at all is still news - it says what it is.
+    bare = "## [0.37.0] - d - Real release\n\n## [0.36.0] - d - Local\n"
+    assert list_headlines_between(bare, "0.36.0") == ["[0.37.0] - d - Real release"]
+    # A empty, undescribed section is not.
+    assert list_headlines_between("## [Unreleased]\n\n## [0.1.0] - d - x\n", None) == [
+        "[0.1.0] - d - x"
+    ]
+
+
+def test_an_unreleased_section_with_content_says_what_changed():
+    """On a dev-branch update the unreleased commits ARE what you get, so the section is
+    legitimate - it just never carries a description. Borrow its first sub-heading, which is
+    the one line that actually answers "what changed"."""
+    from install_helper import list_headlines_between
+
+    text = (
+        "## [Unreleased]\n\n"
+        "### Composer takes a multi-line brief\n\n"
+        "The request field no longer sends on Enter.\n\n"
+        "## [0.37.0] - d - Local\n"
+    )
+    assert list_headlines_between(text, "0.37.0") == [
+        "[Unreleased] - Composer takes a multi-line brief"
+    ]
+
+
+def test_the_update_notice_points_at_the_real_diagnostics_option():
+    """It said "Diagnostics (5)" while Diagnostics was option 3 (found 2026-08-25 by an audit
+    of the installer menu). A number written into prose goes stale the first time the menu is
+    reordered and nothing tells you - so it is derived from MENU_ACTIONS now, and this pins
+    that it stays derived rather than being retyped correctly once."""
+    import install_helper
+
+    source = Path(install_helper.__file__).read_text(encoding="utf-8")
+    chunk = source.split("A newer version is available", 1)[1].split("\ndef ", 1)[0]
+    # CODE only. The comment above the fix quotes the old wrong string to explain itself, and
+    # a naive substring check flags that explanation as the defect - the same trap that
+    # produced a false "security hole" earlier today.
+    code = "\n".join(line for line in chunk.splitlines() if not line.lstrip().startswith("#"))
+    assert "Diagnostics (5)" not in code
+    assert "MENU_ACTIONS" in code, "the option number must be derived, not typed"
+    key = next(k for k, v in install_helper.MENU_ACTIONS.items() if v == "diagnostics")
+    assert key == "3", "if this moves, the notice follows it automatically"
+
+
+def test_an_already_installed_alias_still_explains_a_stale_terminal(monkeypatch, tmp_path, capsys):
+    """Live report, 2026-08-25: "virt-surv isn't added to path after I ran the installer ...
+    command not found". The alias WAS installed and a new shell found it fine - the reporter's
+    terminal had simply started before the alias landed, and a shell only reads its rc file at
+    startup.
+
+    The reload notice existed but was guarded by "did we write anything", so the person who
+    most needed it - the one for whom nothing needed writing - got silence."""
+    import install_helper as ih
+
+    rc = tmp_path / ".bashrc"
+    interpreter = "python3"
+    # Pin the line the installer would generate, so "already current" is deterministic. Built
+    # from the real generator, then made the ONLY answer - otherwise the computed paths
+    # differ from whatever the fixture wrote and it takes the rewrite branch instead, which
+    # is the branch that already worked.
+    line = ih._alias_line_for(rc, interpreter, tmp_path / "launcher.py", tmp_path / "ih.py")
+    monkeypatch.setattr(ih, "_alias_line_for", lambda *a, **k: line)
+    rc.write_text(f"# existing\n{line}\n", encoding="utf-8")
+    monkeypatch.setattr(ih, "_posix_shell_rc_candidates", lambda: [("bash", rc)])
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setattr(ih, "_check_interpreters", lambda order: ([], interpreter))
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda arg: tmp_path)
+    monkeypatch.setattr(ih, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(ih, "ask", lambda *a, **k: "")
+
+    ih.run_setup_alias(ih.Style(False), ih.marks(), assume_yes=True, repo_hint=str(tmp_path))
+    out = capsys.readouterr().out
+    assert "already installed" in out
+    assert "source ~/.bashrc" in out
+    assert "started before the alias" in out, "it must name the actual cause"
+
+
+def test_the_team_read_rules_cover_its_own_files(tmp_path, monkeypatch):
+    """2026-08-25, from a clean container: /engage's FIRST action is to read
+    docs/team-operating-guide.md, which in plugin mode lives outside the project - so Claude
+    Code asked permission before the engagement had begun. RECOMMENDED_ALLOW covered Bash
+    commands only and carried no Read rule at all, making that prompt universal: every
+    engagement, on every new project."""
+    import install_helper as ih
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: clone)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [])
+    rules = ih.team_read_entries(home=tmp_path)
+    assert rules == (f"Read({clone.resolve()}/**)",)
+
+
+def test_read_rules_never_grant_access_to_another_vendors_plugin(tmp_path, monkeypatch):
+    """The first version of this walked the registry and handed out Read access to four
+    unrelated plugins. Not ours to give, and nothing to do with the prompt it exists to
+    remove."""
+    import install_helper as ih
+
+    ours = tmp_path / "ours"
+    (ours / ".claude-plugin").mkdir(parents=True)
+    (ours / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": ih._PLUGIN_CACHE_MARKER}), encoding="utf-8"
+    )
+    theirs = tmp_path / "someone-else"
+    (theirs / ".claude-plugin").mkdir(parents=True)
+    (theirs / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "unrelated-plugin"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: None)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [str(ours), str(theirs)])
+    rules = ih.team_read_entries(home=tmp_path)
+    assert any(str(ours.resolve()) in r for r in rules)
+    assert not any("someone-else" in r for r in rules), "another vendor's plugin leaked in"
+
+
+def test_a_machine_with_nothing_resolvable_yields_no_read_rules(tmp_path, monkeypatch):
+    """Never invent a path. A rule naming a directory that is not the team's would be a
+    permission granted for nothing."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: None)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [])
+    assert ih.team_read_entries(home=tmp_path) == ()
+
+
+def test_the_permissions_step_writes_the_read_rules(tmp_path, monkeypatch, capsys):
+    import install_helper as ih
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: clone)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [])
+    rc = ih.run_permissions(project, ih.Style(False), ih.marks())
+    assert rc == 0
+    written = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    allow = written["permissions"]["allow"]
+    assert f"Read({clone.resolve()}/**)" in allow
+    assert "Bash(ruff *)" in allow, "the existing Bash entries must survive"
+
+
+def test_an_untrusted_workspace_is_reported_because_its_allow_rules_are_ignored(
+    tmp_path, monkeypatch, capsys
+):
+    """The finding that explains a lot of prompts: Claude Code IGNORES a project's allow
+    rules until the workspace is trusted, and says so only on stderr. So every rule this
+    installer writes can be silently inert - the user is told permissions are configured and
+    then gets prompted anyway (fresh Windows machine, 2026-08-26). In an UNATTENDED run
+    those are not prompts, they are denials.
+
+    It reports and points; it never writes trust itself. That is a security question Claude
+    Code asks for itself, and answering it from here would answer it on the user's behalf
+    without them seeing it."""
+    import install_helper as ih
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    (tmp_path / ".claude.json").write_text(json.dumps({"projects": {}}), encoding="utf-8")
+    monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path))
+    assert ih.workspace_is_trusted(project) is False
+    ih.warn_if_untrusted(project, ih.Style(False), ih.marks())
+    out = capsys.readouterr().out
+    assert "not been TRUSTED" in out and "IGNORE every allow entry" in out
+    assert "unattended run will simply be refused" in out
+
+
+def test_a_trusted_workspace_says_nothing(tmp_path, monkeypatch, capsys):
+    import install_helper as ih
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    (tmp_path / ".claude.json").write_text(
+        json.dumps({"projects": {str(project): {"hasTrustDialogAccepted": True}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path))
+    assert ih.workspace_is_trusted(project) is True
+    ih.warn_if_untrusted(project, ih.Style(False), ih.marks())
+    assert capsys.readouterr().out == ""
+
+
+def test_an_unreadable_config_never_cries_wolf(tmp_path, monkeypatch, capsys):
+    """Unknown is not the same as untrusted. Warning on a machine we cannot read would
+    teach the reader to ignore the line."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path / "nowhere"))
+    assert ih.workspace_is_trusted(tmp_path) is None
+    ih.warn_if_untrusted(tmp_path, ih.Style(False), ih.marks())
+    assert capsys.readouterr().out == ""
+
+
+def test_the_teams_own_scripts_can_be_run_by_absolute_path(tmp_path, monkeypatch):
+    """RECOMMENDED_ALLOW covers the module form and three scripts by path. In PLUGIN mode
+    the team lives outside the project, so the skill invokes its tools by ABSOLUTE path -
+    and engagement_state.py, the script that creates the engagement, was not among the
+    three. A live unattended run on Windows had `engagement_state.py init` refused twice
+    (2026-08-26)."""
+    import install_helper as ih
+
+    root = tmp_path / "team"
+    (root / "scripts").mkdir(parents=True)
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: root)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [])
+    rules = ih.team_script_entries(home=tmp_path)
+    assert rules == (f"Bash(*{root.resolve() / 'scripts'}*)",)
+    # Scoped to the team's own directory, not "any folder called scripts".
+    assert str(root) in rules[0]
+
+
+def test_a_machine_with_no_team_directory_yields_no_script_rules(tmp_path, monkeypatch):
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "_resolve_repo_root", lambda hint=None: None)
+    monkeypatch.setattr(ih, "_registry_install_paths", lambda home: [])
+    assert ih.team_script_entries(home=tmp_path) == ()
+
+
+def test_the_skill_no_longer_tells_the_session_to_delete_the_handoff():
+    """It was instructed to `rm` the request file, which needs a shell command that is not
+    in the allow-list - so the attempt was simply refused, twice, in one live run. Creating
+    the workspace consumes that file and the launcher clears any leftover, so the deletion
+    was a doomed action the mechanism had already handled."""
+    root = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "engage"
+    skill = (root / "SKILL.md").read_text(encoding="utf-8") + (
+        root / "references" / "launcher-flags.md"
+    ).read_text(encoding="utf-8")  # the flag contract moved to the reference on 2026-09-13
+    # The BULLET, not the first mention - `--request-pending` also appears in the --auto
+    # bullet above it, and splitting on the first hit reads the wrong block entirely.
+    block = skill.split("- **`--request-pending`", 1)[1].split("\n- **", 1)[0]
+    assert "Do not delete it" in block
+    assert "Delete the file once you have read it" not in block
+
+
+# --- a CLI that is on PATH but cannot be executed (2026-08-28) ------------------------
+
+
+def test_a_shim_whose_target_is_gone_is_read_as_unusable_not_as_a_bad_request():
+    """The failure that aborted a real install.
+
+    A package-manager shim stays on PATH after the binary it points at has gone, so
+    discovery ticked "claude CLI found" and the first real call came back with the shell's
+    own "is not recognized as an internal or external command". That matched neither
+    "group policy" nor "blocked", so the run took the fatal branch - on a box where
+    direct registration would have completed the install without the CLI at all.
+
+    The distinction the classifier draws: the binary never ran, so nothing can be
+    concluded about the request that was made to it."""
+    from install_helper import cli_unusable_reason
+
+    shell_says = (
+        "'\"...\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"' is not "
+        "recognized as an internal or external command, operable program or batch file."
+    )
+    assert cli_unusable_reason(shell_says)
+    assert cli_unusable_reason("[WinError 1260] This program is blocked by group policy")
+    assert cli_unusable_reason("The system cannot find the file specified")
+    assert cli_unusable_reason("claude: command not found")
+
+
+def test_a_real_cli_error_is_still_a_real_error():
+    """The fallback must not swallow answers the CLI actually gave. A CLI that RAN and
+    said no is reporting on the request; only a CLI that never ran says nothing about it."""
+    from install_helper import cli_unusable_reason
+
+    assert cli_unusable_reason("No such plugin: nonexistent") == ""
+    assert cli_unusable_reason("marketplace already exists") == ""
+    assert cli_unusable_reason("") == ""
+
+
+def test_a_broken_shim_on_PATH_no_longer_hides_a_working_install(tmp_path, monkeypatch):
+    """The fall-through the doubled-separator clue pointed at.
+
+    A package-manager shim survives the removal of the binary it points at. `which`
+    answers, so discovery reported a tick and stopped looking - and a perfectly good
+    native install one tier down was never tried. Existence was the only test being
+    applied, and existence is not the property that matters."""
+    import install_helper as ih
+
+    broken = tmp_path / "onpath" / "claude.cmd"
+    working = tmp_path / ".local" / "bin" / ("claude.exe" if sys.platform == "win32" else "claude")
+    for f in (broken, working):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(ih.shutil, "which", lambda n: str(broken) if n == "claude" else None)
+    monkeypatch.setattr(ih.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih, "_claude_via_npm_prefix", lambda: None)
+    monkeypatch.setattr(ih, "_windows_registry_path_dirs", lambda: [])
+    # No node/cli.js anywhere here, so argv resolution cannot take the node route and
+    # every candidate is judged on its own.
+    monkeypatch.setattr(ih, "node_launch_for", lambda resolved: None)
+
+    # find_claude still answers with the PATH hit - it reports where claude WAS FOUND.
+    monkeypatch.setattr(ih, "_claude_cache", None, raising=False)
+    assert ih.find_claude(refresh=True)[0] == str(broken)
+
+    # find_working_claude walks past it to the one that runs.
+    found, how = ih.find_working_claude(lambda argv: str(broken) not in " ".join(argv))
+    assert found == str(working)
+    assert how == "known-location"
+
+
+def test_a_verified_claude_beats_whatever_which_says(tmp_path, monkeypatch):
+    """Finding a working copy is no use if every later launch still resolves the broken
+    one. command_argv asked `which` first, unconditionally."""
+    import install_helper as ih
+
+    good = tmp_path / "good-claude"
+    good.write_text("", encoding="utf-8")
+    monkeypatch.setattr(ih.shutil, "which", lambda n: "/somewhere/broken/claude")
+    monkeypatch.setattr(ih, "node_launch_for", lambda resolved: None)
+    monkeypatch.setattr(ih, "_claude_verified", None, raising=False)
+    assert "broken" in " ".join(ih.command_argv("claude"))
+    try:
+        ih.remember_working_claude(good)
+        assert ih.command_argv("claude") == [str(good)]
+    finally:
+        ih.remember_working_claude(None)
+
+
+def test_a_path_the_user_gives_is_only_accepted_once_it_RUNS(tmp_path, monkeypatch, capsys):
+    """Asking is the right last resort; believing the answer is not.
+
+    Accepting a typed path on trust would rebuild the exact defect this whole path exists
+    to fix - a claude that is present and does not work - one prompt further along. So the
+    prompt probes what it is given, and a path that does not run is refused with the
+    reason, not stored."""
+    import install_helper as ih
+
+    dud = tmp_path / "claude"
+    dud.write_text("", encoding="utf-8")
+    monkeypatch.setattr(ih, "config_path", lambda: tmp_path / "installer.json")
+    monkeypatch.setattr(ih, "node_launch_for", lambda resolved: None)
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": str(dud))
+
+    inst = ih.Installer(_args(), ih.Style(False), ih.marks())
+    monkeypatch.setattr(inst, "_claude_version_error", lambda argv: "it did not run")
+    assert inst._ask_for_claude_path("nothing ran") == ""
+    assert "does not run either" in capsys.readouterr().out
+    assert not (tmp_path / "installer.json").exists(), "a path that failed must not be stored"
+
+
+def test_a_working_path_is_stored_so_it_is_asked_once(tmp_path, monkeypatch):
+    """Same contract as the `virt-surv go` launch command it mirrors: asked once, then
+    silent. A question re-asked every run is a question that gets answered wrongly."""
+    import install_helper as ih
+
+    good = tmp_path / "claude"
+    good.write_text("", encoding="utf-8")
+    monkeypatch.setattr(ih, "config_path", lambda: tmp_path / "installer.json")
+    monkeypatch.setattr(ih, "node_launch_for", lambda resolved: None)
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": str(good))
+
+    inst = ih.Installer(_args(), ih.Style(False), ih.marks())
+    monkeypatch.setattr(inst, "_claude_version_error", lambda argv: "")
+    assert inst._ask_for_claude_path("nothing ran") == str(good)
+    stored = json.loads((tmp_path / "installer.json").read_text())
+    assert stored[ih._CLAUDE_CLI_PATH_KEY] == str(good)
+
+    # Second run: no prompt at all - input() would raise if it were called.
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(AssertionError))
+    assert inst._ask_for_claude_path("nothing ran") == str(good)
+
+
+def test_the_question_is_never_asked_when_nobody_can_answer_it(tmp_path, monkeypatch):
+    """Direct registration completes the install without the CLI, so an unanswerable
+    question must never be the thing that stops a --yes or piped run."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "config_path", lambda: tmp_path / "installer.json")
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(AssertionError))
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks())
+    assert inst._ask_for_claude_path("nothing ran") == ""
+
+
+@pytest.mark.parametrize("key", sorted(k for k in _adv_keys() if k != "b"))
+def test_every_advanced_menu_item_can_actually_be_PICKED(monkeypatch, tmp_path, capsys, key):
+    """The test that was missing, and its absence let a crash reach a user.
+
+    Three items called their function as `rc = max(rc, ...)` - the name the
+    non-interactive flag block uses, where it IS initialised. Inside the menu loop it is
+    not, so picking any of them raised UnboundLocalError before the function it was
+    guarding even ran. Nothing failed: 500-odd installer tests exercised the FUNCTIONS
+    directly and never went through the menu that reaches them.
+
+    So this drives the real menu, once per item, with the work stubbed. It asserts only
+    that picking the item dispatches without raising - what each action then does is its
+    own test's business."""
+    import install_helper as ih
+
+    called = []
+    for name in (
+        "run_extensions_editor",
+        "run_tool_reprobe",
+        "run_relocate_to_vsit",
+        "run_alias_manage",
+        "run_gitbash_perf",
+        # Added 2026-09-12: picking the vulnerability-database item now tries to INSTALL
+        # osv-scanner and then fill its database, so an unstubbed run reached the network
+        # and its result depended on whether the machine running the suite happened to have
+        # the scanner already.
+        "run_osv_db_download",
+        "run_configure",
+        "run_statusline",
+        "run_formats",
+        "run_orchestrator_model_default",
+        "run_machine_defaults",
+        "run_dashboard",
+        "run_fix_bashrc",
+        "run_clean_plugin_cache",
+    ):
+        if hasattr(ih, name):
+            monkeypatch.setattr(
+                ih, name, lambda *a, _n=name, **k: (called.append(_n), 0)[1], raising=False
+            )
+    monkeypatch.setattr(ih, "find_claude", lambda refresh=False: ("/usr/bin/claude", "path"))
+    monkeypatch.setattr(ih, "check_for_update_upfront", lambda *a, **k: None)
+    monkeypatch.setattr(ih.Installer, "run", lambda self: 0)
+
+    _menu_session(monkeypatch, tmp_path, ["4", key, "", "", "", "q", "q"])
+    rc = ih.main([])
+    assert rc == 0, f"advanced item {key} exited {rc}\n{capsys.readouterr().out}"
+
+
+def test_no_unprobed_non_ascii_reaches_a_cp1252_console(monkeypatch, capsys):
+    """A live crash, and the one glyph in the file nobody had probed.
+
+    check_for_update_upfront printed a package emoji straight to stdout, before the menu,
+    guarded by nothing but `except KeyboardInterrupt`. On a cp1252 console with an update
+    waiting, `virt-surv` tracebacked instead of drawing a menu - so the more diligently
+    someone kept the plugin up to date, the more often they hit it.
+
+    Asserted by ENCODING the output rather than by looking for the emoji: the point is
+    not which character is used, it is that whatever is used survives the console this
+    plugin is aimed at."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "_can_encode", lambda text, stream=None: False)
+    monkeypatch.setattr(ih, "looks_like_repo", lambda p: True)
+    monkeypatch.setattr(ih, "run_cmd", lambda *a, **k: _proc(returncode=0))
+    monkeypatch.setattr(ih, "installed_version", lambda repo: "0.36.0")
+    monkeypatch.setattr(
+        ih,
+        "gather_update_preview",
+        lambda *a, **k: {"remote_version": "0.37.0", "headlines": []},
+    )
+    ih.check_for_update_upfront({"branch": "dev"}, ih.Style(False), _args(yes=True, repo="."))
+    out = capsys.readouterr().out
+    assert "A newer version is available" in out
+    out.encode("cp1252")  # raises UnicodeEncodeError if anything unprobed slipped in
+
+
+def test_windows_consoles_that_cannot_read_escapes_get_none(monkeypatch):
+    """`virt-surv` printed raw ANSI over its whole menu on legacy conhost. The launcher
+    had always checked this; the installer had not, so one product disagreed with itself
+    about the same console."""
+    import install_helper as ih
+
+    class _Tty:
+        @staticmethod
+        def isatty():
+            return True
+
+    monkeypatch.setattr(ih.os, "name", "nt")
+    assert not ih.supports_color(_Tty, env={})  # legacy conhost: tty, no VT
+    assert ih.supports_color(_Tty, env={"WT_SESSION": "1"})  # Windows Terminal
+    monkeypatch.setattr(ih.os, "name", "posix")
+    assert ih.supports_color(_Tty, env={})  # unchanged everywhere else
+
+
+def test_a_first_install_asks_two_preference_questions_not_eight(tmp_path, monkeypatch, capsys):
+    """Owner decision, 2026-08-28: shrink the wizard.
+
+    Eight blocking confirms ran here unconditionally during a first install, one of them
+    three lines long quoting millisecond benchmarks. Two are first-run decisions
+    - what the team produces, and whether it cites obligations. The rest are per-project
+    tuning with sensible defaults, editable at any time from a grid that shows every value
+    at once instead of a fixed interrogation with no way to skip forward or go back.
+
+    Declining the gate must leave the existing values EXACTLY as they were - a shortcut
+    that quietly reset settings would be worse than the questions."""
+    import install_helper as ih
+
+    _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.setattr(ih, "run_cmd", lambda *a, **k: _FakeProc(0))
+    monkeypatch.setattr(sys, "stdin", _TtyStdin())
+    (tmp_path / ".claude").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".claude" / "team-preferences.json").write_text(
+        json.dumps({"standards_critique": True, "map_skeleton": True}), encoding="utf-8"
+    )
+    # n(recommended) "" "" "" (permissions/env/betas) "" docx "" citations
+    # n -> decline the finer preferences, "" model. No further prompts may be needed.
+    answers = iter(["n", "", "", "", "", "", "n", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    rc = ih.run_configure(tmp_path, ih.Style(False), ih.marks(), assume_yes=False)
+    assert rc == 0, capsys.readouterr().out
+
+    prefs = json.loads((tmp_path / ".claude" / "team-preferences.json").read_text())
+    assert prefs["standards_critique"] is True, "declining must not reset what was set"
+    assert prefs["map_skeleton"] is True
+    assert "virt-surv go" in capsys.readouterr().out, "and must say where to change them"
+
+
+def test_project_preferences_hands_over_to_the_teams_own_settings_screen(tmp_path, monkeypatch):
+    """Owner decision, 2026-08-28: reconcile the two question sets over one file.
+
+    This step and the launcher's settings screen both write team-preferences.json and
+    asked DIFFERENT questions about it - this step's own intro used to admit it, listing
+    the preferences it does not cover and telling the reader to go elsewhere for them.
+    That is the drift _editor_rows was written to prevent, reappearing across the
+    entry-point boundary.
+
+    Handing over is what removes it: one screen, one question set, one file. Adding the
+    missing questions here would only have produced two longer lists to keep in sync."""
+    import install_helper as ih
+
+    handed = []
+    monkeypatch.setattr(
+        ih, "_run_launcher_settings", lambda target, style: (handed.append(target), 0)[1]
+    )
+    # A tty, or ask() takes its default without ever calling input() and the step would
+    # resolve the CURRENT directory instead of the one being typed.
+    monkeypatch.setattr(sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("builtins.input", lambda prompt="": str(tmp_path))
+    inst = ih.Installer(_args(), ih.Style(False), ih.marks())
+    inst.format_preferences_step()
+    assert handed == [tmp_path], "the project must go to the launcher's screen"
+
+
+def test_it_falls_back_to_prompts_when_the_launcher_cannot_run(tmp_path, monkeypatch, capsys):
+    """A user must never be left with nothing. None means the launcher could not be
+    started at all - and only then do the old prompts take over."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "_run_launcher_settings", lambda target, style: None)
+    monkeypatch.setattr(sys, "stdin", _TtyStdin())
+    answers = iter([str(tmp_path), "n", "n", "", "n"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    inst = ih.Installer(_args(), ih.Style(False), ih.marks())
+    inst.format_preferences_step()
+    out = capsys.readouterr().out
+    assert "controlled documents" in out, "the old prompts must still be reachable"
+
+
+def test_a_machine_default_changes_the_row_you_are_looking_at(tmp_path, monkeypatch):
+    """The grid dispatches by KEY, never by row position.
+
+    This repo has shipped positional dispatch twice - a renumbered Advanced menu
+    redirecting an action, and a grouped settings screen toggling a different row than the
+    one on screen - and both times every test passed. This one toggles each row and
+    asserts the row that moved is the row asked for."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "config_path", lambda: tmp_path / "installer.json")
+    monkeypatch.setattr(ih, "user_settings_path", lambda: tmp_path / "settings.json")
+    for position, (_group, _label, _value, _on, key) in enumerate(ih._machine_rows()):
+        before = ih._machine_rows()
+        ih._machine_apply(key)
+        after = ih._machine_rows()
+        moved = [i for i, (b, a) in enumerate(zip(before, after)) if b[2] != a[2]]
+        assert moved == [position], f"changing {key!r} moved rows {moved}, expected [{position}]"
+
+
+def test_auto_is_stored_as_ABSENT_not_as_an_override(tmp_path, monkeypatch):
+    """A review tool cycled back to "auto" must leave no override behind.
+
+    Writing {"ruff": "auto"} would pin the current default forever - so a later change to
+    what auto means would silently not reach anyone who had once cycled that row."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih, "config_path", lambda: tmp_path / "installer.json")
+    monkeypatch.setattr(ih, "user_settings_path", lambda: tmp_path / "settings.json")
+    for _ in ih._REVIEW_TOOL_STATES:  # a full lap: auto -> on -> off -> auto
+        ih._machine_apply("review_tools.ruff")
+    stored = json.loads((tmp_path / "installer.json").read_text()).get("default_review_tools", {})
+    assert "ruff" not in stored, f"auto should be absent, found {stored}"
+
+
+def test_one_menu_item_cannot_take_the_installer_with_it():
+    """Nothing wrapped the menu dispatch and main() catches only Ctrl-C, so any unhandled
+    error in any action ended the session with a traceback - someone who picked the wrong
+    thing lost the menu, not just the action.
+
+    That was survivable while every action was old and well-worn. It stopped being so when
+    two of them started routing through a new module (scripts/questions.py, 2026-08-30):
+    333 lines of new code in the path where five lines of print/input used to be.
+
+    CONTAINED, NOT CONCEALED. The traceback is printed in full, the exit code carries the
+    failure, and the user is told which action broke. A quiet `except Exception: pass`
+    here would turn a crash into a menu item that silently does nothing - the same "broken
+    looks unavailable" failure that hid the launcher's screens for a week, one level up.
+    """
+    import ast
+
+    repo_root = Path(__file__).resolve().parents[1]
+    source = (repo_root / "install_helper.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    # The dispatch line itself, found rather than hard-coded: a line number would rot.
+    dispatch = next(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") == "run_alias_manage"
+        and "style" in [getattr(a, "id", "") for a in node.args]
+    )
+    guard = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and node.lineno <= dispatch <= (node.end_lineno or 0):
+            if guard is None or node.lineno > guard.lineno:
+                guard = node
+    assert guard is not None, "the menu dispatch must be wrapped"
+
+    caught = {ast.unparse(h.type) if h.type else "bare" for h in guard.handlers}
+    assert "Exception" in caught, "an unexpected failure must not end the session"
+    assert "bare" not in caught, "a bare except would swallow Ctrl-C and SystemExit too"
+
+    # The three that already mean something specific further up must pass straight through.
+    passthrough = next(h for h in guard.handlers if "KeyboardInterrupt" in (ast.unparse(h.type)))
+    for expected in ("KeyboardInterrupt", "InstallAbort", "SystemExit"):
+        assert expected in ast.unparse(passthrough.type), f"{expected} must be re-raised"
+    assert all(isinstance(stmt, ast.Raise) for stmt in passthrough.body)
+
+    # And the recovery must report rather than hide, and must not claim success.
+    recovery = ast.unparse(next(h for h in guard.handlers if ast.unparse(h.type) == "Exception"))
+    assert "traceback.print_exc()" in recovery, "the error must be shown in full, never eaten"
+    assert "That action failed" in recovery, "the user must be told which action broke"
+    assert "menu_rc = max(menu_rc, 1)" in recovery, "the exit code must carry the failure"
+
+
+def test_the_real_clone_is_found_without_trusting_file(monkeypatch):
+    """_relocate_if_running_inside_target_repo re-execs from a bare temp directory for the
+    rest of the session, and passes the real clone through as --repo precisely so later
+    code need not trust __file__. Only callers holding `args` were reading it.
+
+    The consequence was silent and total: _resolve_repo_root(None) fell through to
+    __file__'s parent - a temp dir with one .py file in it - returned None, and EVERY
+    scripts/ module became unreachable, so every tiered screen degraded to a numbered
+    prompt. Not only the new ones: launcher_textual and installer_app too, for as long as
+    the tiers have existed. It hid because installer.json's repo_path covers it, and that
+    key is written by any completed Installer run."""
+    import install_helper as ih
+
+    repo_root = Path(__file__).resolve().parents[1]
+    monkeypatch.setattr(ih, "_REPO_HINT", None)
+
+    monkeypatch.setattr(sys, "argv", ["install_helper.py"])
+    assert ih._real_clone() is None, "no flag and no stored hint means no answer, not a guess"
+
+    monkeypatch.setattr(sys, "argv", ["install_helper.py", "--repo", str(repo_root)])
+    assert ih._real_clone() == str(repo_root), "the relocation's own flag must be read"
+
+    monkeypatch.setattr(sys, "argv", ["install_helper.py", f"--repo={repo_root}"])
+    assert ih._real_clone() == str(repo_root), "and in the joined spelling"
+
+    # A hint stored by _main outranks argv, which is the normal path once args are parsed.
+    monkeypatch.setattr(sys, "argv", ["install_helper.py"])
+    monkeypatch.setattr(ih, "_REPO_HINT", str(repo_root))
+    assert ih._real_clone() == str(repo_root)
+
+
+def test_the_importer_asks_for_the_clone_rather_than_assuming_none():
+    """The one-line cause. Passing None here was the whole bug, so the call is asserted
+    rather than the behaviour - a test that merely imported something would pass on any
+    machine whose installer.json happens to carry repo_path, which is most of them."""
+    import inspect
+
+    import install_helper as ih
+
+    source = inspect.getsource(ih._import_from_scripts)
+    assert "_resolve_repo_root(_real_clone())" in source
+    assert "_resolve_repo_root(None)" not in source, "None was the bug"
+
+    # The frame-title helper had the identical blind spot and is fixed from the same place.
+    assert "_real_clone()" in inspect.getsource(ih._repo_hint)
+
+
+def test_install_helper_defines_each_name_once():
+    """A new _repo_hint() was added while an older one already existed 80 lines below it.
+    Python kept the second silently, so the new code was dead on arrival and every check
+    against it returned the old answer - which looks exactly like the fix not working
+    (2026-08-30).
+
+    Cheap to test, and it catches a whole class: this file is nine thousand lines, and
+    nothing else would have noticed."""
+    import ast
+    from collections import Counter
+
+    repo_root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((repo_root / "install_helper.py").read_text(encoding="utf-8"))
+    names = Counter(
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    )
+    duplicates = {name: count for name, count in names.items() if count > 1}
+    assert not duplicates, f"defined more than once, so only the last one runs: {duplicates}"
+
+
+def test_code_intelligence_runs_inside_the_interface():
+    """Picking it from the picker dropped straight out to a scrolling step log - the
+    interface the picker exists to replace (owner report with screenshot, 2026-08-30, the
+    same complaint the update flow drew on 2026-08-29).
+
+    The allow-list is the part worth pinning. Membership is a judgement about QUESTIONS,
+    not about tidiness: a worker thread cannot prompt while a full-screen app owns the
+    keyboard, so a subset that asks mid-run would hang against a screen that can never
+    show the prompt. `update` must stay out because it asks two - it answers them on a
+    decision screen in front instead."""
+    import inspect
+
+    import install_helper as ih
+
+    assert "codeintel" in ih._IN_APP_SUBSETS
+    assert "update" not in ih._IN_APP_SUBSETS, "update asks two questions; it has its own flow"
+    for streaming in ("check", "toolcheck", "envcheck", "selftest"):
+        assert streaming not in ih._IN_APP_SUBSETS, (
+            f"{streaming} output IS the deliverable - a bounded pane would hide it"
+        )
+
+    # The one step it runs must ask nothing, or the allow-list is a lie.
+    step = inspect.getsource(ih.Installer.code_intel_step)
+    for prompt in ("ask(", "confirm(", "input("):
+        assert prompt not in step, f"code_intel_step must not {prompt} inside a screen"
+
+    helper = inspect.getsource(ih.run_subset_in_app)
+    assert "progress_screen" in helper
+    assert "return None" in helper, "it must fall back to streaming when it cannot draw"
+
+
+def test_relocate_asks_on_screens_not_at_a_bare_prompt():
+    """It asked for a path at a bare prompt and printed its plan into the scrollback -
+    "clicked 12 and 15, both dropped out of the new interface to the terminal-only
+    question prompt" (owner report with screenshot, 2026-08-30).
+
+    Both questions now have a screen: which project (a chooser over real candidates, so it
+    works on every tier for free) and the plan itself, with the moves in the pane where
+    they can be READ before the keypress rather than scrolling past above the question."""
+    import inspect
+
+    import install_helper as ih
+
+    body = inspect.getsource(ih.run_relocate_to_vsit)
+    assert "_pick_project(" in body, "the path question must go through a screen"
+    assert "decision_screen" in body, "and so must the plan"
+
+    # The typed prompt survives only as the fallback when no screen can draw, which is
+    # what makes this safe on a console that cannot host one.
+    assert body.index("decision_screen") < body.index("confirm(")
+
+    picker = inspect.getsource(ih._pick_project)
+    assert "_ask().choose(" in picker, "the picker must use the one framework"
+    assert "somewhere else" in picker, "a typed path must stay reachable"
+
+    # ONE picker, not one per screen. Re-probe asks the identical question and was the
+    # other half of the same report, so a copy here would be two screens that drift.
+    assert "_pick_project(" in inspect.getsource(ih.run_tool_reprobe)
+    assert (
+        "Project to re-probe:"
+        not in inspect.getsource(ih.run_tool_reprobe).split("_pick_project(")[0]
+    ), "the bare prompt must not come first"
+
+
+def test_relocate_keeps_cancel_apart_from_no_screen():
+    """The distinction the whole questions framework exists for, in the one place here
+    where a wrong reading would move someone's files. None means no screen ran and the
+    printed plan takes over; "" and "cancel" both mean the human looked and declined."""
+    import inspect
+
+    import install_helper as ih
+
+    body = inspect.getsource(ih.run_relocate_to_vsit)
+    assert "if answer is None:" in body, "no screen must fall back, not cancel"
+    assert 'elif answer != "move":' in body, "anything else must decline, never proceed"
+    assert body.index("if answer is None:") < body.index('elif answer != "move":')
+
+
+def test_both_tiers_draw_a_decision_the_same_way():
+    """The update screen was the first of these and hardcoded its own content, so a second
+    one would have been a copy - and a copied screen is two screens that drift.
+
+    The content is built ONCE by the caller, in role names rather than either tier's
+    palette, and painted twice. A caller that spoke prompt_toolkit's class names could not
+    be drawn by Textual at all."""
+    import inspect
+
+    import install_helper as ih
+
+    # Resolved the way install_helper itself does, so this cannot pass against a copy the
+    # installer would never have found (the bug in dedfb05, one layer down).
+    installer_app = ih._import_from_scripts("installer_app")
+    launcher_textual = ih._import_from_scripts("launcher_textual")
+    assert installer_app and launcher_textual, "both tiers must be importable"
+
+    signatures = {
+        module.__name__: list(inspect.signature(module.decision_screen).parameters)
+        for module in (installer_app, launcher_textual)
+    }
+    assert len(set(map(tuple, signatures.values()))) == 1, f"tiers disagree: {signatures}"
+
+    roles = set(installer_app._ROLES)
+    textual = inspect.getsource(launcher_textual.decision_screen)
+    for role in roles:
+        assert f'"{role}"' in textual, f"the Textual tier cannot paint the {role!r} role"
+
+
+def test_the_yes_no_decisions_that_edit_your_files_name_both_answers():
+    """Git Bash perf appends to a shell profile you own and writes git config, and asked
+    "Add it? [Y/n]" with the default at YES, after printing the snippet above the question
+    where it had already scrolled past on a small terminal.
+
+    _agreed puts the thing being agreed to in the pane, so it is on screen WHILE the
+    answer is given, and names both answers. "add it" / "leave the profile alone" is a
+    decision someone makes at a glance; "[Y/n]" is one they make by guessing which way
+    round the default reads."""
+    import inspect
+
+    import install_helper as ih
+
+    body = inspect.getsource(ih.run_gitbash_perf)
+    assert "_agreed(" in body, "both questions must go through the screen helper"
+    assert "confirm(" not in body, "the typed confirm belongs in the fallback, not here"
+
+    helper = inspect.getsource(ih._agreed)
+    assert "decision_screen" in helper
+    assert "if answer is None:" in helper, "no screen must fall back, not decline"
+    assert 'return answer == "yes"' in helper, "anything else must decline"
+    # assume_yes has to be honoured BEFORE any screen, or a scripted run meets one.
+    assert helper.index("if assume_yes:") < helper.index("_tiered_installer_screen")
+
+
+def test_the_stand_in_offers_everything_the_framework_does():
+    """A fallback that offers LESS than the real module is the worst way round to be
+    wrong: the code works on the one box without scripts/ and breaks on every other one.
+    _agreed and the pickers can reach for confirm as readily as choose."""
+    import install_helper as ih
+
+    questions = ih._import_from_scripts("questions")
+    stand_in = ih._PlainQuestions()
+    for name in ("choose", "confirm"):
+        assert callable(getattr(questions, name)), f"the framework must offer {name}"
+        assert callable(getattr(stand_in, name)), f"the stand-in must offer {name} too"
+
+
+def test_the_in_app_allow_list_matches_what_the_call_graph_says():
+    """The allow-list is a claim about questions, and a wrong entry does not degrade - it
+    HANGS, against a screen that can never show the prompt. So the claim is checked
+    against the code rather than trusted.
+
+    Reading the step function alone is not enough, and that is the point of this test:
+    fixbashrc and cleanplugincache both look quiet and both ask, one and two calls down."""
+    import ast
+
+    import install_helper as ih
+
+    repo_root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((repo_root / "install_helper.py").read_text(encoding="utf-8"))
+    functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    for cls in tree.body:
+        if isinstance(cls, ast.ClassDef):
+            for n in cls.body:
+                if isinstance(n, ast.FunctionDef):
+                    functions.setdefault(n.name, n)
+
+    def prompts_reachable(name, seen):
+        if name in seen or name not in functions:
+            return []
+        seen.add(name)
+        found = []
+        for call in ast.walk(functions[name]):
+            if not isinstance(call, ast.Call):
+                continue
+            target = getattr(call.func, "id", None)
+            if target in ("ask", "confirm", "input"):
+                found.append(f"{name} calls {target}()")
+            elif target and target in functions:
+                found += prompts_reachable(target, seen)
+            attr = getattr(call.func, "attr", None)
+            if attr and attr in functions:
+                found += prompts_reachable(attr, seen)
+        return found
+
+    class _Args:
+        def __getattr__(self, _name):
+            return None
+
+    for subset in ih._IN_APP_SUBSETS:
+        plan = ih.Installer(_Args(), ih.Style(False), ih.marks(), subset=subset).build_plan()
+        assert plan, f"{subset} has no plan to run"
+        for _title, step in plan:
+            found = prompts_reachable(step.__name__, set())
+            assert not found, f"{subset} would hang inside a screen: {found[:3]}"
+
+    # And the two that look quiet but are not must stay out, or this test proves nothing.
+    for asks in ("fixbashrc", "cleanplugincache"):
+        assert asks not in ih._IN_APP_SUBSETS
+        plan = ih.Installer(_Args(), ih.Style(False), ih.marks(), subset=asks).build_plan()
+        found = [h for _t, s in plan for h in prompts_reachable(s.__name__, set())]
+        assert found, f"{asks} was expected to ask - if it no longer does, let it in"
+
+
+def test_the_full_install_still_asks_exactly_as_it_did():
+    """The owner asked for the full install to stay as it is (2026-08-31), and these steps
+    are SHARED with it - statusline, formats and model all appear in the full plan. So the
+    screens are gated on the subset having been chosen on purpose.
+
+    That is a reasonable thing to want: the full run is the most load-bearing path in the
+    product and asks a dozen questions in a deliberate order. Lifting those onto screens is
+    a change to make on its own, not a side effect of fixing the one-off items."""
+    import install_helper as ih
+
+    class _Args:
+        def __getattr__(self, _name):
+            return None
+
+    for shared in ("full", "setup", None):
+        inst = ih.Installer(_Args(), ih.Style(False), ih.marks(), subset=shared)
+        assert inst.asks_on_screen is False, f"{shared} must ask exactly as it did"
+    for chosen in ("statusline", "formats", "model", "codeintel"):
+        inst = ih.Installer(_Args(), ih.Style(False), ih.marks(), subset=chosen)
+        assert inst.asks_on_screen is True, f"{chosen} was picked on purpose - it gets a screen"
+
+
+def test_a_screenless_console_keeps_each_questions_own_default():
+    """Introduced and caught the same hour, 2026-08-31. _agreed's fallback hardcoded
+    default=True, so on a console that cannot draw a screen the status-line CONFLICT
+    question - "replace the status line you already have?" - would have defaulted to YES.
+    It has always defaulted to no, deliberately, because it overwrites a setting the user
+    configured themselves.
+
+    A screen names both answers, so which is "the default" is a question nobody is asked.
+    A typed [Y/n] is the opposite: the default IS the answer for anyone pressing Enter."""
+    import inspect
+
+    import install_helper as ih
+
+    helper = inspect.getsource(ih._agreed)
+    assert "default: bool = True" in helper, "the fallback default must be a parameter"
+    assert "confirm(prompt, default=default" in helper, "and must reach the typed question"
+    assert "default=True," not in helper, "never hardcoded past the caller"
+
+    # The three destructive ones must not proceed on a bare Enter.
+    for function in (ih.run_fix_bashrc, ih.run_clean_plugin_cache, ih._offer_registry_repair):
+        body = inspect.getsource(function)
+        assert "default=assume_yes" in body, (
+            f"{function.__name__} writes or deletes - a bare Enter must decline, and only "
+            "an explicit --yes should proceed"
+        )
+
+
+def test_leaving_the_project_picker_does_nothing_at_all():
+    """A cancel must never fall back to a default directory. The whole point of asking
+    which project is that acting on the wrong one is not recoverable - and 'they pressed
+    Esc' is the least likely moment to have meant 'use whatever I happen to be cd'd into'.
+    """
+    import inspect
+
+    import install_helper as ih
+
+    picker = inspect.getsource(ih.Installer.pick_project)
+    assert "return _pick_project(" in picker
+    assert 'never as "use the current directory"' in picker, "the rule must be written down"
+
+    for step in (ih.Installer.format_preferences_step, ih.Installer.model_step):
+        body = inspect.getsource(step)
+        assert "if project is None:" in body, f"{step.__name__} must handle a cancel"
+        assert body.index("if project is None:") < body.index("is_dir()"), (
+            "the cancel must be checked before the path is used for anything"
+        )
+        assert "step_skip" in body.split("if project is None:")[1][:200], (
+            "a cancel is a skip, not a failure and not a silent default"
+        )
+
+
+def test_every_menu_option_is_reachable_and_the_tiers_agree():
+    """The wiring audit, run as a test so it cannot rot.
+
+    Three bugs this month were invisible from outside and all three were findable by
+    asking the code: a screen that could not be imported looked merely unavailable, a menu
+    that printed its own numbered list looked like a tier falling back, and a helper
+    shadowed by an older function of the same name looked like a fix that did not work.
+
+    What this gate holds is the part that can only get worse by accident - an option the
+    menu advertises but nobody dispatches, and two tiers that disagree about a screen's
+    arguments. It deliberately does NOT assert how many questions are on screens: that
+    number is a judgement call and moves on purpose."""
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import audit_screens
+
+    rows = audit_screens.audit()
+    assert rows, "the audit found no menu options at all - it has stopped working"
+
+    unreachable = [f"{r['menu']}/{r['key']} ({r['action']})" for r in rows if not r["reached"]]
+    assert not unreachable, f"advertised but not dispatched: {unreachable}"
+
+    tiers = audit_screens.tier_report()
+    textual = tiers.get("launcher_textual") or {}
+    installer = tiers.get("installer_app") or {}
+    assert textual and installer, "both tiers must be importable from the test suite"
+    for name in set(textual) & set(installer):
+        assert textual[name] == installer[name], (
+            f"{name}: the tiers take different arguments, and the dispatcher calls both "
+            f"the same way - textual={textual[name]} installer={installer[name]}"
+        )
+
+
+def test_no_menu_option_asks_only_at_a_prompt():
+    """Every door is a screen. The audit reports one row per option; an option whose only
+    way of asking is a typed prompt is the thing the owner reported twice ("dropped out of
+    the new interface to the terminal-only question prompt").
+
+    Questions DEEPER in are not covered here on purpose - the full install keeps its typed
+    sequence deliberately, and this must not become a reason to change it."""
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import audit_screens
+
+    typed_only = [
+        f"{r['menu']}/{r['key']} ({r['action']}): {r['route']}"
+        for r in audit_screens.audit()
+        if r["asks"] == "typed"
+    ]
+    assert not typed_only, f"these ask only at a prompt: {typed_only}"
+
+
+def test_a_source_format_refusal_names_an_out_of_date_cli():
+    """Reported 2026-09-02: "Invalid marketplace source format. try: owner/repo,
+    https://..., or ./path" - and only for some users, which is the tell.
+
+    The installer passes the clone's ABSOLUTE path. Measured against CLI 2.1.258 in a
+    sandboxed HOME, that is accepted and the add succeeds, so a parser rejecting it is one
+    current versions no longer have. The user cannot be expected to know that, so the step
+    says it.
+
+    IT STILL FAILS, and this test pins that too. Adding the message to
+    _CLI_UNUSABLE_MARKERS would fall back to writing the registration JSON directly, which
+    would paper over a refusal the CLI was entitled to make - the fallback is for a CLI
+    that could not RUN, not for one that ran and told us we called it wrong."""
+    import inspect
+
+    import install_helper as ih
+
+    body = inspect.getsource(ih.Installer.marketplace)
+    assert '"source format" in (err or "").lower()' in body
+    assert "out-of-date Claude Code" in body
+    assert "Update Claude Code" in body
+    # The hint must come BEFORE the fail, because step_fail raises.
+    assert body.index("source format") < body.index('self.step_fail("Add marketplace"')
+
+    # And it must not have become a silent fallback.
+    assert "source format" not in " ".join(ih._CLI_UNUSABLE_MARKERS), (
+        "this refusal means the CLI ran and rejected our argument, which is not the same "
+        "as a CLI that could not run at all"
+    )
+
+
+# --- the menu must not paint over what an action just printed (2026-09-11) ---------------------
+#
+# Three live reports in one sitting, three different menu items, one cause: "clickikg
+# vulnarability fatabase in advances flashes something and returns to menu", "how tonise the
+# team, day tondsybflashes text and returns to menu", "why wint gusrd daemon start" - the last
+# of which was not broken at all (--check-daemon-start passes every check); its output was just
+# unreadable. The picker is a full-screen app, so anything printed before it is covered when it
+# draws. The pause is the read-receipt.
+
+
+def test_a_pause_holds_the_screen_when_someone_is_at_the_keyboard(monkeypatch, capsys):
+    import install_helper as ih
+
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt) or "")
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(ih.sys.stdout, "isatty", lambda: True, raising=False)
+    ih.pause_before_menu(ih.Style(False))
+    # The prompt is written to the caller's stream, not handed to input(): input(prompt)
+    # writes to stdout whatever stream was chosen, which leaked the words into the alias
+    # capture pipe under `virt-surv go` (2026-09-12). One read, and the words on screen.
+    assert len(asked) == 1 and asked[0] == ""
+    assert "menu" in capsys.readouterr().out
+
+
+def test_the_pause_is_silent_when_nobody_is_there(monkeypatch):
+    """A piped or CI run must never block on a read-receipt nobody can give."""
+    import install_helper as ih
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: False, raising=False)
+    ih.pause_before_menu(ih.Style(False))  # must not raise
+
+
+def test_the_pause_survives_ctrl_c_and_eof(monkeypatch):
+    """Ctrl-C here means "get on with it", not "abort the installer"."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(ih.sys.stdout, "isatty", lambda: True, raising=False)
+    for boom in (EOFError, KeyboardInterrupt):
+        monkeypatch.setattr("builtins.input", lambda prompt="", b=boom: (_ for _ in ()).throw(b()))
+        ih.pause_before_menu(ih.Style(False))
+
+
+def test_an_action_pauses_before_the_menu_repaints(monkeypatch, tmp_path):
+    """Behavioural, because the bug was a missing call on a live path.
+
+    Runs a real action through the real dispatch loop and asserts the pause happened
+    between the action finishing and the picker being asked for the next choice - which is
+    the exact window the output was being lost in."""
+    import install_helper as ih
+
+    order = []
+    monkeypatch.setattr(
+        ih,
+        "run_configure",
+        lambda target, style, mm, assume_yes=False, demo=False: order.append("action") or 0,
+    )
+    monkeypatch.setattr(ih, "pause_before_menu", lambda style: order.append("pause"))
+    _menu_session(monkeypatch, tmp_path, ["2", str(tmp_path)])
+    assert ih.main([]) == 0
+    assert order == ["action", "pause"]
+
+
+def test_backing_out_of_a_picker_does_not_pause(monkeypatch, tmp_path):
+    """Nothing was printed, so there is nothing to hold the screen for - a pause there is
+    an extra keypress charged for changing your mind."""
+    import install_helper as ih
+
+    paused = []
+    monkeypatch.setattr(ih, "pause_before_menu", lambda style: paused.append(1))
+    monkeypatch.setattr(ih, "_pick_project", lambda *a, **k: None)  # they left
+    _menu_session(monkeypatch, tmp_path, ["2"])
+    assert ih.main([]) == 0
+    assert paused == []
+
+
+# --- osv-scanner: install the tool, not just its database (2026-09-12) ------------------------
+
+
+@pytest.mark.parametrize(
+    "platform_name,machine,want",
+    [
+        ("linux", "x86_64", "osv-scanner_linux_amd64"),
+        ("linux", "aarch64", "osv-scanner_linux_arm64"),
+        ("linux2", "AMD64", "osv-scanner_linux_amd64"),
+        ("darwin", "x86_64", "osv-scanner_darwin_amd64"),
+        ("darwin", "arm64", "osv-scanner_darwin_arm64"),
+        ("win32", "AMD64", "osv-scanner_windows_amd64.exe"),
+        ("win32", "ARM64", "osv-scanner_windows_arm64.exe"),
+        ("linux", "mips64", ""),  # no published build: a clean "cannot", not an error
+        ("sunos5", "x86_64", ""),
+    ],
+)
+def test_the_release_asset_is_named_for_this_machine(platform_name, machine, want):
+    """The download URL is built from two strings that answer differently per OS for the
+    same silicon (x86_64 on Linux, AMD64 on Windows), and getting either wrong produces a
+    404 on the machine the user is standing in front of rather than on this one."""
+    import install_helper as ih
+
+    assert ih.osv_asset_name(platform_name, machine) == want
+
+
+def test_the_binary_goes_to_local_bin_on_every_platform(monkeypatch, tmp_path):
+    """NOT %APPDATA%, NOT Program Files (owner's corporate Windows boxes): group policy
+    blocks executables under APPDATA outright and Program Files needs an admin nobody has.
+    ~/.local/bin is where the claude CLI already lives on those machines."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    assert ih.osv_bin_dir() == tmp_path / ".local" / "bin"
+    assert ih.osv_bin_path().parent == ih.osv_bin_dir()
+    assert ih.osv_bin_path().name.startswith("osv-scanner")
+
+
+def test_the_demo_path_writes_nothing(monkeypatch, tmp_path, capsys):
+    """--demo must reach a network call and a file write and do neither."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("demo must not open the network")),
+    )
+
+    assert ih.install_osv_scanner(ih.Style(False), ih.marks(), demo=True) is None
+    out = capsys.readouterr().out
+    assert "would download" in out
+    assert not (tmp_path / ".local" / "bin").exists(), "demo wrote something"
+
+
+def test_a_blocked_download_is_reported_and_does_not_raise(monkeypatch, tmp_path, capsys):
+    """No network, a proxy that refuses, an air-gapped box: all normal states on the
+    machines this is aimed at. One dim line naming the manual route, then the run carries
+    on - an optional scanner must never be the thing that fails an install."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+
+    def _refuse(*a, **k):
+        raise OSError("proxy refused the connection")
+
+    _pin_bytes(monkeypatch, "osv-scanner", "2.5.1", b"never fetched")
+    monkeypatch.setattr("urllib.request.urlopen", _refuse)
+
+    assert ih.install_osv_scanner(ih.Style(False), ih.marks()) is None  # no raise
+    out = capsys.readouterr().out
+    assert "could not download osv-scanner" in out
+    assert "github.com/google/osv-scanner/releases" in out  # the manual route, named
+    # And nothing half-written is left behind wearing the tool's name: shutil.which would
+    # find it and every later review would try to run it.
+    assert not ih.osv_bin_path().exists()
+
+
+class _Response(io.BytesIO):
+    """A urlopen() stand-in: bytes, usable as a context manager, no network."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def _pin_bytes(monkeypatch, tool: str, version: str, data: bytes) -> str:
+    """Pin `tool` at `version` with the sha256 of `data` for THIS machine's asset name, the
+    way config/release-tools.json would (step 7.1). Returns the asset name."""
+    import hashlib
+
+    import install_helper as ih
+
+    spec = ih._RELEASE_TOOLS[tool]
+    plat, arch = ih._release_platform_arch()
+    asset = spec.asset(plat, arch, version)
+    table = {
+        "tools": {tool: {"version": version, "assets": {asset: hashlib.sha256(data).hexdigest()}}}
+    }
+    monkeypatch.setattr(ih, "load_release_pins", lambda path=None: table)
+    return asset
+
+
+def test_a_successful_download_is_verified_and_put_on_PATH(monkeypatch, tmp_path, capsys):
+    """A file at the right path is not an installed tool: it has to RUN, and it has to be
+    FINDABLE. The owner's rule (2026-09-12) is that the user does nothing by hand, so the
+    installer puts ~/.local/bin on PATH itself - in this process, so the database step that
+    follows can see the binary, and in the shell profile for every future terminal."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    rc = tmp_path / ".bashrc"
+    rc.write_text("# mine\n", encoding="utf-8")
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setenv("PATH", "/usr/bin")
+    _pin_bytes(monkeypatch, "osv-scanner", "2.5.1", b"#!/bin/true\n")
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Response(b"#!/bin/true\n"))
+    monkeypatch.setattr(ih, "run_cmd", lambda argv, **k: _proc(returncode=0, stdout="v2.0.0"))
+
+    path = ih.install_osv_scanner(ih.Style(False), ih.marks())
+    assert path == ih.osv_bin_path()
+    assert path.read_bytes() == b"#!/bin/true\n"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o111, "it has to be executable to be installed"
+    # THIS run can find it, not just the next terminal - the database step comes next.
+    assert str(ih.osv_bin_dir()) in os.environ["PATH"].split(os.pathsep)
+    body = rc.read_text(encoding="utf-8")
+    assert str(ih.osv_bin_dir()) in body and "export PATH=" in body
+    assert ih._PATH_STAMP in body, "the line must be stamped, or nothing can replace it later"
+    out = capsys.readouterr().out
+    assert "osv-scanner installed at" in out
+    assert "PATH" in out  # it SAYS what it did to the profile
+
+
+def test_the_PATH_line_is_written_once_and_replaces_its_own_older_version(monkeypatch, tmp_path):
+    """Idempotent, and self-replacing. Append-only upgrades are what left five dead alias
+    definitions in a corporate profile (2026-08-17), which is why this line is stamped and
+    goes through the same removal logic rather than a second copy of it."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setenv("PATH", "/usr/bin")
+    rc = tmp_path / ".bashrc"
+    rc.write_text("# mine\n", encoding="utf-8")
+    target = tmp_path / ".local" / "bin"
+
+    ih.ensure_dir_on_path(ih.Style(False), target)
+    first = rc.read_text(encoding="utf-8")
+    ih.ensure_dir_on_path(ih.Style(False), target)
+    assert rc.read_text(encoding="utf-8") == first, "a second run must not write it again"
+    assert first.count(ih._PATH_STAMP) == 1
+    assert "# mine" in first, "it must never disturb what was already in the file"
+
+    # An older stamped line of ours is REPLACED, not stacked on top of.
+    rc.write_text(
+        f'# mine\nexport PATH="$PATH:/somewhere/old"  # {ih._PATH_MARKER}-v0\n', encoding="utf-8"
+    )
+    ih.ensure_dir_on_path(ih.Style(False), target)
+    body = rc.read_text(encoding="utf-8")
+    assert "/somewhere/old" not in body
+    assert body.count(ih._PATH_MARKER) == 1
+    assert "# mine" in body
+
+
+def test_the_PATH_change_is_narrated_and_not_written_in_demo(monkeypatch, tmp_path, capsys):
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setenv("PATH", "/usr/bin")
+    rc = tmp_path / ".bashrc"
+    rc.write_text("# mine\n", encoding="utf-8")
+
+    ih.ensure_dir_on_path(ih.Style(False), tmp_path / ".local" / "bin", demo=True)
+    assert rc.read_text(encoding="utf-8") == "# mine\n"
+    assert "would add to" in capsys.readouterr().out
+
+
+def test_the_flow_step_never_asks_a_yes_no(monkeypatch, tmp_path, capsys):
+    """Owner, 2026-09-12: treat it like every other tool the installer sets up. The step
+    explains what it is fetching and then fetches it - a prompt here is the failure."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "install_osv_scanner", lambda *a, **k: tmp_path / "osv-scanner")
+    monkeypatch.setattr(
+        ih, "confirm", lambda *a, **k: (_ for _ in ()).throw(AssertionError("it asked"))
+    )
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt="": (_ for _ in ()).throw(AssertionError("it asked"))
+    )
+
+    ih.Installer(_args(yes=False), ih.Style(False), ih.marks(), subset="full").osv_scanner_step()
+    out = capsys.readouterr().out
+    assert "installed at" in out
+    # The step_intro is the explanation, so it has to say what and where.
+    assert "github.com/google/osv-scanner" in out
+    assert ".local" in out
+
+
+def test_the_scanner_is_installed_before_the_database_in_both_flows():
+    """Order is the whole point of this change. The database step is a no-op without the
+    binary - it skipped with "osv-scanner not installed - nothing to fill" on the machine
+    that reported this, while the diagnostic beside it said "osv-scanner: not installed"."""
+    import install_helper as ih
+
+    for subset in ("full", "update"):
+        plan = ih.Installer(
+            _args(yes=True), ih.Style(False), ih.marks(), subset=subset
+        ).build_plan()
+        titles = [t() if callable(t) else t for t, _ in plan]
+        scanner = [i for i, t in enumerate(titles) if t.startswith("Dependency scanner")]
+        database = [i for i, t in enumerate(titles) if t.startswith("Vulnerability database")]
+        assert scanner, f"{subset} never installs the scanner"
+        assert database, f"{subset} never fills the database"
+        assert scanner[0] < database[0], f"{subset} fills the database before installing the tool"
+
+
+def test_the_step_is_soft_when_the_download_cannot_happen(monkeypatch, tmp_path, capsys):
+    """A step that fails an install over an optional analyser is worse than no step."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "install_osv_scanner", lambda *a, **k: None)
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks(), subset="full")
+    inst.osv_scanner_step()  # must not raise
+    assert "dependency findings stay off" in capsys.readouterr().out
+
+
+def test_the_database_menu_item_installs_the_scanner_first(monkeypatch, tmp_path, capsys):
+    """The live report: this item printed `go install github.com/google/osv-scanner/...`
+    at a corporate Windows laptop with no Go toolchain and no way to get one, so the one
+    door meant to make the scanner usable could never do anything."""
+    import install_helper as ih
+
+    tried = []
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(
+        ih, "install_osv_scanner", lambda *a, **k: tried.append(k.get("demo", False)) or None
+    )
+
+    assert ih.run_osv_db_download(ih.Style(False), ih.marks()) == 0  # still not a failure
+    assert tried == [False], "the menu item must try to install the scanner itself"
+    assert "go install github.com/google/osv-scanner" not in capsys.readouterr().out
+
+
+def test_the_database_download_scans_seed_manifests_not_an_empty_directory(
+    monkeypatch, tmp_path, capsys
+):
+    """Live report, 2026-09-12: the scanner installed and the database step then ended in
+    "No package sources found". --download-offline-databases fetches the archive for every
+    ecosystem it meets in the scan target and nothing for an empty one, so the target must
+    carry one manifest per ecosystem the team reviews."""
+    import install_helper as ih
+
+    seen = {}
+
+    def fake_run_cmd(argv, cwd=None, timeout=300):
+        target = ih.Path(argv[-1])
+        seen["files"] = sorted(p.name for p in target.iterdir())
+        seen["flags"] = argv[1:-1]
+        return ih.subprocess.CompletedProcess(argv, 1, stdout="", stderr="findings on seeds")
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/local/bin/osv-scanner")
+    monkeypatch.setattr(ih, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(ih, "osv_db_present", lambda: bool(seen))
+    assert ih.run_osv_db_download(ih.Style(False), ih.marks()) == 0
+    assert seen["files"] == ["package-lock.json", "pom.xml", "requirements.txt"]
+    assert "--download-offline-databases" in seen["flags"]
+    assert "ready" in capsys.readouterr().out
+
+
+def test_the_scanner_probe_seeds_a_lockfile_and_reads_the_exit_codes(tmp_path):
+    """Live report, 2026-09-12: the full check scanned a directory holding only probe.py,
+    osv-scanner said "No package sources found" (exit 128) and the check called it a crash
+    naming a temp directory it had already deleted. A seed lockfile is written beside the
+    fixtures; 0 and 1 are the scanner working, 128 is the fixture not being picked up."""
+    import install_helper as ih
+
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["files"] = sorted(p.name for p in ih.Path(kw["cwd"]).iterdir())
+        return ih.subprocess.CompletedProcess(argv, seen.pop("rc", 0), stdout="{}", stderr="")
+
+    fake_which = lambda name: "/usr/bin/osv-scanner" if name == "osv-scanner" else None  # noqa: E731
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ih.shutil, "which", fake_which)
+        for rc, expected in ((0, "OK"), (1, "OK"), (128, "ERROR"), (127, "ERROR")):
+            seen["rc"] = rc
+            rows = list(ih.probe_analyser_output(tmp_path, runner=fake_run, only={"osv-scanner"}))
+            assert rows[0][1] == expected, (rc, rows)
+            assert "requirements.txt" in seen["files"]
+        assert "package sources" in rows[0][2] or "exit 127" in rows[0][2]
+
+
+def test_the_code_intelligence_probe_maps_the_three_outcomes(tmp_path):
+    """The full check validated every analyser and never the tree-sitter tier (live report,
+    2026-09-12). The probe runs in a subprocess and reports what the first line says."""
+    import install_helper as ih
+
+    def runner_for(stdout, rc=0):
+        def fake_run(argv, **kw):
+            assert argv[1] == "-c" and argv[-1].endswith("scripts")
+            return ih.subprocess.CompletedProcess(argv, rc, stdout=stdout, stderr="")
+
+        return fake_run
+
+    assert ih.probe_code_intel("python", tmp_path, runner=runner_for("OK parses fine\n")) == (
+        "OK",
+        "parses fine",
+    )
+    assert ih.probe_code_intel("python", tmp_path, runner=runner_for("SKIP not installed\n"))[
+        0
+    ] == ("SKIP")
+    assert (
+        ih.probe_code_intel(
+            "python", tmp_path, runner=runner_for("ERROR python grammar not pre-warmed\n")
+        )[0]
+        == "ERROR"
+    )
+    status, detail = ih.probe_code_intel("python", tmp_path, runner=runner_for("", rc=1))
+    assert status == "ERROR" and "exit 1" in detail
+
+
+def test_the_language_analyser_probe_reads_the_registry_and_never_errors(monkeypatch, tmp_path):
+    """The full check said nothing about the nine tools the banner called missing (live
+    report, 2026-09-12). They come from the shell probe's registry; the eight already
+    exercised for output cleanliness are left out; absence is SKIP with the purpose and
+    the install hint, never ERROR."""
+    import install_helper as ih
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "check-review-tools.sh").write_text(
+        'TOOLS=(\n  "ruff|Python lint|pip"\n  "tsc|TypeScript types|npm install -g typescript"\n'
+        '  "pmd|Java static analysis|via Maven"\n)\nrest=1\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/bin/tsc" if name == "tsc" else None)
+    rows = list(ih.probe_language_analysers(tmp_path))
+    assert [r[0] for r in rows] == ["tsc", "pmd"]
+    assert rows[0][1] == "OK" and "TypeScript types" in rows[0][2]
+    assert rows[1][1] == "SKIP" and "via Maven" in rows[1][2] and "only" in rows[1][2]
+    assert list(ih.probe_language_analysers(tmp_path / "nowhere")) == []
+
+
+def test_the_database_presence_check_knows_the_2x_cache_layout(monkeypatch, tmp_path):
+    """osv-scanner 2.x writes {cache}/osv-scalibr/{ecosystem}/all.zip, not the documented
+    osv-scanner/ directory; a download that had succeeded was reported as a failure."""
+    import install_helper as ih
+
+    monkeypatch.setenv("OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", str(tmp_path))
+    assert ih.osv_db_present() is False
+    (tmp_path / "osv-scalibr" / "PyPI").mkdir(parents=True)
+    (tmp_path / "osv-scalibr" / "PyPI" / "all.zip").write_bytes(b"PK")
+    assert ih.osv_db_present() is True
+    (tmp_path / "osv-scanner" / "npm").mkdir(parents=True)
+    (tmp_path / "osv-scanner" / "npm" / "all.zip").write_bytes(b"PK")
+    assert ih.osv_db_present() is True
+
+
+def test_the_database_step_asks_nothing(monkeypatch, capsys):
+    """Owner, 2026-09-12: tools are set up for the user and explained, never asked about.
+    The step downloads; only a refused network is reported."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/local/bin/osv-scanner")
+    monkeypatch.setattr(ih, "confirm", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+    calls = []
+    present = {"value": False}
+    monkeypatch.setattr(ih, "osv_db_present", lambda: present["value"])
+
+    def fake_download(style, marks, demo=False):
+        calls.append(demo)
+        present["value"] = True
+        return 0
+
+    monkeypatch.setattr(ih, "run_osv_db_download", fake_download)
+    inst = ih.Installer(_args(yes=False), ih.Style(False), ih.marks(), subset="full")
+    inst.vuln_db_step()
+    assert calls == [False]
+    assert "downloaded to" in capsys.readouterr().out
+
+
+# --- the language analysers: installed, not listed as commands to run (2026-09-12) ------------
+#
+# The live report that put these here: the full check listed nine language-specific
+# analysers as "not installed" and offered apt/brew/go/npm commands for them, on a machine
+# with no package manager, no Go toolchain and no admin rights. Five of the nine were
+# ordinary downloads or ordinary wheels all along.
+
+
+@pytest.mark.parametrize(
+    "tool,platform_name,machine,version,want",
+    [
+        ("gitleaks", "linux", "x86_64", "8.28.0", "gitleaks_8.28.0_linux_x64.tar.gz"),
+        ("gitleaks", "darwin", "arm64", "8.28.0", "gitleaks_8.28.0_darwin_arm64.tar.gz"),
+        ("gitleaks", "win32", "AMD64", "8.28.0", "gitleaks_8.28.0_windows_x64.zip"),
+        ("shfmt", "linux", "x86_64", "3.12.0", "shfmt_v3.12.0_linux_amd64"),
+        ("shfmt", "darwin", "arm64", "3.12.0", "shfmt_v3.12.0_darwin_arm64"),
+        ("shfmt", "win32", "AMD64", "3.12.0", "shfmt_v3.12.0_windows_amd64.exe"),
+        ("shellcheck", "linux", "x86_64", "0.11.0", "shellcheck-v0.11.0.linux.x86_64.tar.xz"),
+        ("shellcheck", "darwin", "aarch64", "0.11.0", "shellcheck-v0.11.0.darwin.aarch64.tar.xz"),
+        ("shellcheck", "win32", "AMD64", "0.11.0", "shellcheck-v0.11.0.zip"),
+        ("osv-scanner", "linux", "x86_64", "", "osv-scanner_linux_amd64"),
+        ("osv-scanner", "win32", "ARM64", "", "osv-scanner_windows_arm64.exe"),
+        ("opengrep", "linux", "x86_64", "", "opengrep_manylinux_x86"),
+        ("opengrep", "linux", "aarch64", "", "opengrep_manylinux_aarch64"),
+        ("opengrep", "darwin", "arm64", "", "opengrep_osx_arm64"),
+        ("opengrep", "darwin", "x86_64", "", "opengrep_osx_x86"),
+        ("opengrep", "win32", "AMD64", "", "opengrep_windows_x86.exe"),
+        # No published build for this machine is a clean "cannot", not an error.
+        ("gitleaks", "sunos5", "x86_64", "8.28.0", ""),
+        ("shellcheck", "linux", "mips64", "0.11.0", ""),
+    ],
+)
+def test_each_tool_names_its_own_asset_per_platform(tool, platform_name, machine, version, want):
+    """Every project spells the same machine differently - x64 vs amd64 vs x86_64, arm64 vs
+    aarch64, a version in the file name or not - and getting one wrong is a 404 on the
+    machine the user is standing in front of rather than on this one."""
+    import install_helper as ih
+
+    spec = ih._RELEASE_TOOLS[tool]
+    plat, arch = ih._release_platform_arch(platform_name, machine)
+    assert (spec.asset(plat, arch, version) if plat else "") == want
+
+
+def test_every_download_url_is_tagged_never_latest():
+    """Step 7.1: every tool is fetched by its PINNED tag, including the two whose asset names
+    carry no version (osv-scanner, opengrep) and used to ride the /latest/download/ redirect.
+    "latest" no longer appears anywhere in the installer's source."""
+    import inspect
+
+    import install_helper as ih
+
+    osv = ih._RELEASE_TOOLS["osv-scanner"]
+    assert ih._release_download_url(osv, "osv-scanner_linux_amd64", "2.5.1") == (
+        ih._OSV_RELEASE_BASE + "v2.5.1/osv-scanner_linux_amd64"
+    )
+    assert "releases/latest" not in inspect.getsource(ih)
+    shfmt = ih._RELEASE_TOOLS["shfmt"]
+    assert ih._release_download_url(shfmt, "shfmt_v3.12.0_linux_amd64", "3.12.0") == (
+        "https://github.com/mvdan/sh/releases/download/v3.12.0/shfmt_v3.12.0_linux_amd64"
+    )
+
+
+def test_the_pinned_release_is_read_from_the_table_and_absent_means_no_download():
+    """The version and digests come from config/release-tools.json (step 7.1). A tool with no
+    row, a malformed row, or no table at all is ("", {}) - which the installer turns into a
+    refusal with the manual route, never into a fetch of whatever is newest."""
+    import install_helper as ih
+
+    spec = ih._RELEASE_TOOLS["gitleaks"]
+    table = {"tools": {"gitleaks": {"version": "8.30.1", "assets": {"a.tar.gz": "0" * 64}}}}
+    assert ih.pinned_release(spec, table) == ("8.30.1", {"a.tar.gz": "0" * 64})
+    assert ih.pinned_release(spec, {}) == ("", {})
+    assert ih.pinned_release(spec, {"tools": {"gitleaks": {"version": "", "assets": {}}}}) == (
+        "",
+        {},
+    )
+    assert ih.pinned_release(spec, {"tools": {"gitleaks": {"version": "1", "assets": "x"}}}) == (
+        "",
+        {},
+    )
+    assert ih.load_release_pins(Path("/nonexistent/release-tools.json")) == {}
+
+
+def _tar_fixture(path: Path, members: dict, mode: str) -> Path:
+    import tarfile
+
+    with tarfile.open(path, mode) as tf:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body))
+    return path
+
+
+def test_the_right_member_comes_out_of_every_archive_shape(tmp_path):
+    """shellcheck's tarball carries its binary at shellcheck-v0.11.0/shellcheck with a
+    LICENSE beside it, gitleaks' carries a README, and a wrong pick installs a licence file
+    under the name of an analyser - which shutil.which would then happily find and run."""
+    import zipfile
+
+    import install_helper as ih
+
+    tgz = _tar_fixture(
+        tmp_path / "gitleaks_1_linux_x64.tar.gz",
+        {"README.md": b"read me", "gitleaks": b"BINARY-gitleaks"},
+        "w:gz",
+    )
+    out = tmp_path / "out-gitleaks"
+    assert ih._extract_release_binary(tgz, "gitleaks", out) is True
+    assert out.read_bytes() == b"BINARY-gitleaks"
+
+    txz = _tar_fixture(
+        tmp_path / "shellcheck-v1.linux.x86_64.tar.xz",
+        {"shellcheck-v1/LICENSE.txt": b"licence", "shellcheck-v1/shellcheck": b"BINARY-shellcheck"},
+        "w:xz",
+    )
+    out = tmp_path / "out-shellcheck"
+    assert ih._extract_release_binary(txz, "shellcheck", out) is True
+    assert out.read_bytes() == b"BINARY-shellcheck"
+
+    zip_path = tmp_path / "shellcheck-v1.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("shellcheck.exe", "BINARY-windows")
+        zf.writestr("readme.txt", "read me")
+    out = tmp_path / "out-windows"
+    assert ih._extract_release_binary(zip_path, "shellcheck", out) is True
+    assert out.read_bytes() == b"BINARY-windows"
+
+    # Nothing in there wearing the tool's name, and more than one candidate: refuse rather
+    # than guess. The caller turns False into the same soft failure as a refused download.
+    nothing = _tar_fixture(
+        tmp_path / "empty_linux_x64.tar.gz", {"LICENSE": b"a", "README": b"b"}, "w:gz"
+    )
+    assert ih._extract_release_binary(nothing, "gitleaks", tmp_path / "out-none") is False
+
+
+def test_an_archive_download_is_extracted_verified_and_put_on_PATH(monkeypatch, tmp_path, capsys):
+    """End to end for a versioned, archived tool: resolve the version, download the asset,
+    take the one binary out of it, prove it runs, and make it findable."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    # The fixture is the LINUX tarball, so the asset the installer asks for has to be the
+    # Linux one on every runner: on Windows the real answer is a .zip (Windows CI,
+    # 2026-09-14), and the .zip path has its own extraction test.
+    monkeypatch.setattr(ih, "_release_platform_arch", lambda *a, **k: ("linux", "amd64"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    rc = tmp_path / ".bashrc"
+    rc.write_text("# mine\n", encoding="utf-8")
+    archive = _tar_fixture(
+        tmp_path / "src.tar.gz", {"README.md": b"read me", "gitleaks": b"BINARY"}, "w:gz"
+    )
+    _pin_bytes(monkeypatch, "gitleaks", "8.28.0", archive.read_bytes())
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Response(archive.read_bytes()))
+    seen = []
+    monkeypatch.setattr(
+        ih, "run_cmd", lambda argv, **k: seen.append(argv) or _proc(returncode=0, stdout="v8.28.0")
+    )
+
+    path = ih.install_release_tool(ih._RELEASE_TOOLS["gitleaks"], ih.Style(False), ih.marks())
+    assert path == ih.release_bin_path("gitleaks")
+    assert path.read_bytes() == b"BINARY", "the archive itself must not be installed"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o111, "it has to be executable to be installed"
+    # `gitleaks version`, not `--version`: it is a cobra CLI with a version SUBCOMMAND and
+    # no such flag, so --version would report a good download as a binary that will not run.
+    assert seen[0][1:] == ["version"]
+    assert str(ih.release_bin_dir()) in os.environ["PATH"].split(os.pathsep)
+    assert ih._PATH_STAMP in rc.read_text(encoding="utf-8")
+    out = capsys.readouterr().out
+    assert "gitleaks installed at" in out
+    # Nothing half-written left behind beside it, under any name (gitleaks.exe on Windows).
+    assert sorted(p.name for p in ih.release_bin_dir().iterdir()) == [path.name]
+
+
+def test_a_tar_xz_download_is_opened_as_xz_not_guessed_from_the_temp_file(
+    monkeypatch, tmp_path, capsys
+):
+    """The download lands in a temp file whose name carries nothing, so the format has to
+    come from the ASSET name. Reading it off the temp file instead opened every archive as
+    a gzip tar, which is every shellcheck release (.tar.xz) and every Windows one (.zip)."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    # The fixture is the LINUX tarball, so the asset the installer asks for has to be the
+    # Linux one on every runner: on Windows the real answer is a .zip (Windows CI,
+    # 2026-09-14), and the .zip path has its own extraction test.
+    monkeypatch.setattr(ih, "_release_platform_arch", lambda *a, **k: ("linux", "amd64"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    archive = _tar_fixture(
+        tmp_path / "src.tar.xz",
+        {"shellcheck-v0.11.0/LICENSE": b"licence", "shellcheck-v0.11.0/shellcheck": b"BINARY"},
+        "w:xz",
+    )
+    _pin_bytes(monkeypatch, "shellcheck", "0.11.0", archive.read_bytes())
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Response(archive.read_bytes()))
+    monkeypatch.setattr(ih, "run_cmd", lambda argv, **k: _proc(returncode=0, stdout="0.11.0"))
+
+    path = ih.install_release_tool(ih._RELEASE_TOOLS["shellcheck"], ih.Style(False), ih.marks())
+    assert path is not None and path.read_bytes() == b"BINARY"
+    assert "shellcheck installed at" in capsys.readouterr().out
+
+
+def test_a_blocked_release_download_is_reported_and_returns(monkeypatch, tmp_path, capsys):
+    """No network, a proxy that refuses, an air-gapped box: all normal states here. One dim
+    line naming what was attempted and the manual route, then the run carries on."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+
+    # Failure one: the version cannot even be resolved, so there is no URL to try.
+    monkeypatch.setattr(ih, "load_release_pins", lambda path=None: {})  # nothing pinned
+    assert ih.install_release_tool(ih._RELEASE_TOOLS["shfmt"], ih.Style(False), ih.marks()) is None
+    out = capsys.readouterr().out
+    assert "could not download shfmt" in out
+    assert "github.com/mvdan/sh/releases" in out
+
+    # Failure two: the version resolves and the download itself is refused.
+    _pin_bytes(monkeypatch, "shfmt", "3.12.0", b"never fetched")
+
+    def _refuse(*a, **k):
+        raise OSError("proxy refused the connection")
+
+    monkeypatch.setattr("urllib.request.urlopen", _refuse)
+    assert ih.install_release_tool(ih._RELEASE_TOOLS["shfmt"], ih.Style(False), ih.marks()) is None
+    out = capsys.readouterr().out
+    assert "could not download shfmt" in out and "proxy refused" in out
+    assert not ih.release_bin_path("shfmt").exists(), "nothing half-written wears the tool's name"
+
+
+def test_the_release_demo_path_writes_nothing_and_opens_no_socket(monkeypatch, tmp_path, capsys):
+    """--demo must reach a network call and a file write and do neither - including the
+    version lookup, which is a network call a dry run has no reason to make."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("demo must not open the network")),
+    )
+
+    for tool in ("gitleaks", "shfmt", "shellcheck"):
+        assert (
+            ih.install_release_tool(ih._RELEASE_TOOLS[tool], ih.Style(False), ih.marks(), demo=True)
+            is None
+        )
+    out = capsys.readouterr().out
+    assert out.count("would download") == 3
+    assert not (tmp_path / ".local" / "bin").exists(), "demo wrote something"
+
+
+def test_the_npm_tools_are_skipped_when_npm_is_absent(monkeypatch, capsys):
+    """node is a runtime, not a tool: installing one on someone's corporate machine is a
+    decision, not a convenience. Absent npm is one line saying so, never an attempt."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(
+        ih, "run_cmd", lambda *a, **k: (_ for _ in ()).throw(AssertionError("it ran something"))
+    )
+    status, detail = ih.install_npm_tools(ih.Style(False), ih.marks())
+    assert status == "skip"
+    assert "npm is not present" in detail
+
+    # Present, and both tools missing: one global install for the two of them.
+    calls = []
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/bin/npm" if name == "npm" else None)
+    monkeypatch.setattr(ih, "run_cmd", lambda argv, **k: calls.append(argv) or _proc(returncode=0))
+    status, detail = ih.install_npm_tools(ih.Style(False), ih.marks())
+    assert status == "ok" and calls == [["/usr/bin/npm", "install", "-g", "eslint", "typescript"]]
+
+    # And a refused global install (permissions, a proxy) is reported, not raised.
+    monkeypatch.setattr(
+        ih, "run_cmd", lambda argv, **k: _proc(returncode=1, stderr="EACCES: permission denied")
+    )
+    status, detail = ih.install_npm_tools(ih.Style(False), ih.marks())
+    assert status == "skip" and "EACCES" in detail
+
+
+def test_the_pip_analysers_are_read_from_the_requirements_file(monkeypatch, tmp_path, capsys):
+    """The pins live in requirements-review.txt and nowhere else (2026-08-27, owner: "there's
+    an existing install requirements path"). Installing bare names would ignore the floors
+    that file exists to state, and a second list would be a second place to forget a bump."""
+    import install_helper as ih
+
+    (tmp_path / "requirements-review.txt").write_text(
+        "ruff==0.15.20\nbashate>=2.1\nast-grep-cli>=0.28\ntree-sitter>=0.21\n", encoding="utf-8"
+    )
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks(), subset="full")
+    inst.repo = tmp_path
+    assert inst.requirement_specs(["bashate", "ast-grep-cli"]) == [
+        "bashate>=2.1",
+        "ast-grep-cli>=0.28",
+    ]
+
+    calls = []
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "run_cmd", lambda argv, **k: calls.append(argv) or _proc(returncode=0))
+    inst._language_analysers_by_pip()
+    assert calls, "the step never installed anything"
+    assert calls[0][-2:] == ["bashate>=2.1", "ast-grep-cli>=0.28"]
+    # ast-grep-cli is the package; ast-grep is the command the probe looks for, and the
+    # reported outcome has to be the command or a successful install still reads as missing.
+    out = capsys.readouterr().out
+    assert "ast-grep" in out and "bashate" in out
+
+
+def test_the_analyser_step_installs_what_it_can_and_never_fails(monkeypatch, tmp_path, capsys):
+    """Every tool here is optional. A refused download, a refused pip and an absent npm are
+    three normal outcomes, and the step reports each one and moves on."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "run_cmd", lambda argv, **k: _proc(returncode=1, stderr="no index"))
+    monkeypatch.setattr(ih, "install_release_tool", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ih, "confirm", lambda *a, **k: (_ for _ in ()).throw(AssertionError("it asked"))
+    )
+    inst = ih.Installer(_args(yes=False), ih.Style(False), ih.marks(), subset="full")
+    inst.repo = tmp_path
+    inst.language_analysers_step()  # must not raise
+
+    out = capsys.readouterr().out
+    # The intro says what it is about to do, and why the untouched ones are untouched.
+    assert "used only when the reviewed code has that language" in out
+    assert "JDK, coursier or PowerShell" in out
+    for tool in ("bashate", "ast-grep", "gitleaks", "shfmt", "shellcheck", "eslint"):
+        assert tool in out, tool
+    statuses = {name: status for name, status, _detail in inst.tracker.steps}
+    assert statuses["gitleaks"] == "skip" and statuses["shellcheck"] == "skip"
+    assert "fail" not in statuses.values()
+
+
+def test_the_analyser_step_sits_right_after_the_scanner_in_both_flows():
+    """Same job, same place: the tools a review needs, fetched rather than listed as
+    commands to run by hand. The scanner is fetched first because its database step depends
+    on it."""
+    import install_helper as ih
+
+    for subset in ("full", "update"):
+        plan = ih.Installer(
+            _args(yes=True), ih.Style(False), ih.marks(), subset=subset
+        ).build_plan()
+        titles = [t() if callable(t) else t for t, _ in plan]
+        scanner = next(i for i, t in enumerate(titles) if t.startswith("Dependency scanner"))
+        analysers = next(i for i, t in enumerate(titles) if t.startswith("Language analysers"))
+        assert analysers == scanner + 1, f"{subset}: {titles}"
+
+
+# --------------------------------------- 2026-09-13 framework review, step 7.1
+
+
+def test_a_digest_mismatch_is_refused_and_leaves_nothing_behind(monkeypatch, tmp_path, capsys):
+    """The one property a bank's reviewer asks for: bytes that do not match the pinned
+    sha256 are never chmod-ed, never renamed into ~/.local/bin, and the run says why."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    _pin_bytes(monkeypatch, "osv-scanner", "2.5.1", b"#!/bin/true\n")
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Response(b"#!/bin/false\n"))
+
+    assert ih.install_osv_scanner(ih.Style(False), ih.marks()) is None
+    out = capsys.readouterr().out
+    assert "digest mismatch" in out and "refused" in out
+    assert not ih.osv_bin_path().exists()
+    assert (
+        not list((tmp_path / ".local" / "bin").glob(".osv-scanner-*"))
+        if (tmp_path / ".local" / "bin").exists()
+        else True
+    )
+
+
+def test_no_downloads_performs_no_fetch_at_all(monkeypatch, tmp_path, capsys):
+    """CST_NO_DOWNLOADS=1 (or --no-downloads) means no urlopen, no file, one line saying so
+    and the manual route - the kill switch a locked-down or air-gapped estate needs."""
+    import install_helper as ih
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih, "_powershell_profile_candidates", lambda *a, **k: [])
+    _pin_bytes(monkeypatch, "osv-scanner", "2.5.1", b"#!/bin/true\n")
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no fetch may happen")),
+    )
+    monkeypatch.setenv("CST_NO_DOWNLOADS", "1")
+    assert ih.install_osv_scanner(ih.Style(False), ih.marks()) is None
+    out = capsys.readouterr().out
+    assert "downloads are disabled" in out and "github.com/google/osv-scanner/releases" in out
+    assert not (tmp_path / ".local" / "bin").exists()
+
+
+def test_the_no_downloads_flag_skips_every_fetching_step(monkeypatch, capsys):
+    import install_helper as ih
+
+    monkeypatch.delenv("CST_NO_DOWNLOADS", raising=False)
+    args = _args(yes=True, no_downloads=True)
+    inst = ih.Installer(args, ih.Style(False), ih.marks(), subset="full")
+    assert inst.no_downloads
+    calls = []
+    monkeypatch.setattr(ih, "install_osv_scanner", lambda *a, **k: calls.append("osv"))
+    monkeypatch.setattr(ih, "install_release_tool", lambda *a, **k: calls.append("tool"))
+    inst.osv_scanner_step()
+    inst.language_analysers_step()
+    inst.vuln_db_step()
+    inst.code_intel_step()
+    assert calls == [], "a fetching step ran with downloads disabled"
+    assert capsys.readouterr().out.count("downloads disabled") == 4
+
+
+def test_yes_still_downloads_by_owner_ruling(monkeypatch, capsys):
+    """--yes is the fast path, not the quiet-refusal path: the owner ruled (2026-09-12) that
+    the download step asks nothing and behaves like every other tool the installer sets up.
+    Only --no-downloads / CST_NO_DOWNLOADS turns it off."""
+    import install_helper as ih
+
+    monkeypatch.delenv("CST_NO_DOWNLOADS", raising=False)
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    calls = []
+    monkeypatch.setattr(ih, "install_osv_scanner", lambda *a, **k: calls.append("osv") or None)
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks(), subset="full")
+    assert not inst.no_downloads
+    inst.osv_scanner_step()
+    assert calls == ["osv"]
+    assert "pinned official release" in capsys.readouterr().out
+
+
+def test_the_cli_accepts_no_downloads():
+    import install_helper as ih
+
+    assert ih.parse_args(["--no-downloads"]).no_downloads is True
+    assert ih.parse_args([]).no_downloads is False
+    assert ih.downloads_disabled(ih.parse_args(["--no-downloads"]))
+
+
+# -------------------------------------- 2026-09-13 framework review, step 7.13
+
+
+def test_dev_requirements_install_from_the_hash_pinned_lock_when_present(monkeypatch, tmp_path):
+    """requirements-dev.lock (scripts/pin_python_requirements.py) carries every package of the
+    closure with sha256 hashes for every file PyPI publishes; the installer passes
+    --require-hashes so pip refuses a substituted wheel - but only on the interpreter and
+    platform the lock was RESOLVED for (its lock-target header, 2026-09-14): elsewhere pip
+    would refuse wheels outside that set and miss conditional dependencies entirely, so the
+    plain requirements install instead."""
+    import sys as _sys
+
+    import install_helper as ih
+
+    seen = []
+    monkeypatch.setattr(
+        ih, "run_cmd", lambda argv, **k: seen.append(list(argv)) or _proc(returncode=0)
+    )
+    (tmp_path / "requirements-dev.txt").write_text("pytest>=8.0\n", encoding="utf-8")
+    here = f"# lock-target: python={_sys.version_info.major}.{_sys.version_info.minor} platform={_sys.platform}\n"
+    (tmp_path / "requirements-dev.lock").write_text(
+        here + "pytest==9.1.1 --hash=sha256:00\n", encoding="utf-8"
+    )
+    inst = ih.Installer(_args(yes=True, pip=True), ih.Style(False), ih.marks(), subset="full")
+    inst.repo = tmp_path
+    inst.optional_pip()
+    assert seen and "--require-hashes" in seen[0]
+    assert seen[0][-1] == tmp_path / "requirements-dev.lock"
+
+    seen.clear()
+    (tmp_path / "requirements-dev.lock").write_text(
+        "# lock-target: python=2.7 platform=plan9\npytest==9.1.1 --hash=sha256:00\n",
+        encoding="utf-8",
+    )
+    inst.optional_pip()
+    assert (
+        seen
+        and "--require-hashes" not in seen[0]
+        and seen[0][-1] == tmp_path / "requirements-dev.txt"
+    )
+
+    seen.clear()
+    (tmp_path / "requirements-dev.lock").unlink()
+    inst.optional_pip()
+    assert (
+        seen
+        and "--require-hashes" not in seen[0]
+        and seen[0][-1] == tmp_path / "requirements-dev.txt"
+    )
+
+
+def test_the_committed_locks_cover_every_top_level_requirement():
+    """Both lock files exist, are hash-pinned throughout, and pin every package the source
+    requirements name - a regenerated lock that silently lost one would fail here."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    for stem in ("requirements-dev", "requirements-review"):
+        source = (root / f"{stem}.txt").read_text(encoding="utf-8")
+        lock = (root / f"{stem}.lock").read_text(encoding="utf-8")
+        pinned = {m.group(1).lower() for m in re.finditer(r"^([A-Za-z0-9_.\-]+)==", lock, re.M)}
+        for line in source.splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            name = re.split(r"[<>=!\[; ]", line, 1)[0].lower().replace("_", "-")
+            assert name in pinned, f"{stem}.lock does not pin {name}"
+        assert lock.count("--hash=sha256:") >= len(pinned), f"{stem}.lock has unhashed entries"
+
+
+# ------------------------------------------- 2026-09-13 framework review, step 5.5
+
+
+def test_the_install_ends_by_proving_the_guards_are_armed(monkeypatch, tmp_path, capsys):
+    import install_helper as ih
+
+    inst = ih.Installer(_args(yes=True), ih.Style(False), ih.marks(), subset="full")
+    titles = [t if isinstance(t, str) else t() for t, _ in inst.build_plan()]
+    assert titles[-1] == "Guards armed?", "the armed check is the last step of the install"
+
+    inst.repo = tmp_path
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "armed_check.py").write_text(
+        "def check(repo, project, sh='sh'):\n    return [('raw-data read', True, 'exit 2')]\n"
+        "def summary(project, results):\n    return True, f'guards armed in {project}: raw-data BLOCK'\n",
+        encoding="utf-8",
+    )
+    inst.armed_step()
+    assert "guards armed in" in capsys.readouterr().out
+
+    (tmp_path / "scripts" / "armed_check.py").write_text(
+        "def check(repo, project, sh='sh'):\n    return [('raw-data read', False, 'exit 0')]\n"
+        "def summary(project, results):\n    return False, 'GUARDS NOT PROVEN'\n",
+        encoding="utf-8",
+    )
+    inst.armed_step()  # a red line, never a crash and never fatal to the install
+    assert "GUARDS NOT PROVEN" in capsys.readouterr().out
+
+
+# ---- preflight: the POSIX sh check resolves like the hook launcher does (2026-09-14)
+
+
+class _StopAtClaude(Exception):
+    """Raised from a patched find_claude so a test can stop preflight right after the sh
+    step and inspect what was recorded, without exercising the claude and git probes."""
+
+
+def _preflight_until_claude(monkeypatch, *, demo, resolved_sh):
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
+    monkeypatch.setattr(ih, "_resolve_sh", lambda: resolved_sh)
+
+    def _stop(*_a, **_k):
+        raise _StopAtClaude()
+
+    monkeypatch.setattr(ih, "find_claude", _stop)
+    inst = ih.Installer(_args(yes=True, demo=demo), ih.Style(False), ih.marks())
+    inst.demo = demo
+    return inst
+
+
+def test_preflight_accepts_sh_that_only_the_resolver_can_see(monkeypatch):
+    """Regression: the first cut asked PATH alone, and a corporate Windows PowerShell
+    session has Git Bash installed with no `sh` on PATH, so a routine update was refused
+    with 'POSIX sh not found'. The launcher resolves through _resolve_sh (env override,
+    PATH, then the Git for Windows install locations); the preflight must ask the same
+    question or an installed shell reads as missing."""
+    inst = _preflight_until_claude(
+        monkeypatch, demo=False, resolved_sh=r"C:\Program Files\Git\bin\sh.exe"
+    )
+    with pytest.raises(_StopAtClaude):
+        inst.preflight()
+    sh_steps = [s for s in inst.tracker.steps if s[0].startswith("POSIX sh")]
+    assert sh_steps == [
+        (
+            r"POSIX sh found at C:\Program Files\Git\bin\sh.exe (the hook launcher runs through it)",
+            "ok",
+            "",
+        )
+    ]
+
+
+def test_preflight_still_fails_hard_when_no_shell_resolves_at_all(monkeypatch):
+    import install_helper as ih
+
+    inst = _preflight_until_claude(monkeypatch, demo=False, resolved_sh=None)
+    with pytest.raises(ih.InstallAbort):
+        inst.preflight()
+    fails = [s for s in inst.tracker.steps if s[0] == "POSIX sh" and s[1] == "fail"]
+    assert len(fails) == 1
+    assert "Git for Windows" in fails[0][2]
+
+
+def test_preflight_demo_downgrades_a_missing_shell_to_a_skip(monkeypatch):
+    inst = _preflight_until_claude(monkeypatch, demo=True, resolved_sh=None)
+    with pytest.raises(_StopAtClaude):
+        inst.preflight()
+    skips = [s for s in inst.tracker.steps if s[0] == "POSIX sh" and s[1] == "skip"]
+    assert len(skips) == 1
+
+
+def test_preflight_warns_not_aborts_when_claude_not_found(monkeypatch):
+    """2026-10-06 user report: a corporate wrapper/launcher can provide `claude` under a
+    name or mechanism find_claude() never sees, while still being exactly what the user
+    launches Claude Code with - "not found by us" must not abort the whole install. Warns
+    (skip, not fail) and falls through to the direct-registration path instead."""
+    import install_helper as ih
+
+    monkeypatch.setattr(ih.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
+    monkeypatch.setattr(ih, "_resolve_sh", lambda: "/bin/sh")
+    monkeypatch.setattr(ih, "find_claude", lambda refresh=True: (None, ""))
+    monkeypatch.setattr(ih, "run_cmd", lambda *a, **k: _FakeProc(0, stdout=""))
+    inst = ih.Installer(_args(yes=True, demo=False), ih.Style(False), ih.marks())
+    inst.preflight()  # must NOT raise InstallAbort
+    assert inst.cli_runs is False
+    claude_steps = [s for s in inst.tracker.steps if s[0] == "claude CLI"]
+    assert len(claude_steps) == 1
+    assert claude_steps[0][1] == "skip"
+    assert "registering the plugin directly instead" in claude_steps[0][2]
+
+
+def test_resolve_sh_derives_the_shell_from_wherever_git_resolves(monkeypatch):
+    """2026-09-14 live: the owner's corporate box has a per-user Git for Windows under
+    %LOCALAPPDATA%\\Programs\\Git. Preflight found git, then declared sh missing, because
+    the fixed fallback list only knows the Program Files roots. Git for Windows ships both
+    binaries, so the shell is derived from git.exe's install root first."""
+    import install_helper as ih
+
+    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    git_exe = r"C:\Users\d\AppData\Local\Programs\Git\cmd\git.exe"
+    monkeypatch.setattr(ih.shutil, "which", lambda name: git_exe if name == "git" else None)
+    monkeypatch.setattr(ih.sys, "platform", "win32")
+    target = r"C:\Users\d\AppData\Local\Programs\Git\bin\sh.exe"
+    monkeypatch.setattr(ih.Path, "is_file", lambda self: str(self) == target)
+    assert ih._resolve_sh() == target
+
+
+def test_resolve_sh_checks_the_per_user_git_install_when_git_is_not_on_path_either(monkeypatch):
+    import install_helper as ih
+
+    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\d\AppData\Local")
+    monkeypatch.setattr(ih.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ih.sys, "platform", "win32")
+    target = r"C:\Users\d\AppData\Local\Programs\Git\usr\bin\sh.exe"
+    monkeypatch.setattr(ih.Path, "is_file", lambda self: str(self) == target)
+    assert ih._resolve_sh() == target

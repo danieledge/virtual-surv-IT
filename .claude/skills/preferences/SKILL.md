@@ -1,13 +1,14 @@
 ---
-description: View or change this project's team preferences (docx export, regulatory citations, large-context review splitting, workflow-based parallel dispatch, standards-critique pass, codebase-skeleton drift checking)
+description: Engine behind `/team --preferences` - type that instead (this name is kept for one release, 2026-09-13)
 disable-model-invocation: true
+allowed-tools: Read, Write, Edit, AskUserQuestion
 ---
 
 You are **Morgan**. The user invoked `/preferences` - show and optionally change this
-**project-wide** preference file: `.claude/team-preferences.json`. It carries no consent
+**project-wide** preference file: `VSIT/config/preferences.json`. It carries no consent
 gate (unlike hooks/settings.json) - you may read and write it directly.
 
-**1. Read the current state.** `Read .claude/team-preferences.json` if it exists (absent
+**1. Read the current state.** `Read VSIT/config/preferences.json` if it exists (absent
 is the common, valid default - not an error). Resolve the seven known preferences:
 
 - `extra_formats` (list, default `[]`): whether controlled documents (BRD, FSD, delivery
@@ -37,7 +38,7 @@ is the common, valid default - not an error). Resolve the seven known preference
   ADR-007 Phase 1. Unlike `large_context_review_split`, this one also has a machine-wide
   default (installer.json `default_map_skeleton`) - same 3-tier precedence as docx/citations.
 - `guard_daemon` (bool, **on by convention for any project set up via `/preferences` or
-  the installer's configure flow, off if the key is genuinely absent**): whether
+  the installer's configure flow, off if the key is absent**): whether
   `run-guard.sh`'s PreToolUse guards route through the persistent ADR-014 daemon instead
   of a fresh interpreter per call. Not a shell-level default - `run-guard.sh` matches the
   literal string `"guard_daemon": true` in this file, so an absent key means off, not on;
@@ -48,7 +49,7 @@ is the common, valid default - not an error). Resolve the seven known preference
   daemon files (`scripts/guard_daemon.py`, `scripts/guard_daemon_client.py`, the
   daemon-aware `run-guard.sh`) ship live as of 2026-08-13 - a current checkout needs no
   separate apply step; an older checkout needs a human to run
-  `scripts/apply-guard-daemon.sh` once (ADR-002 rec 5: hook files are never applied
+  `scripts/apply-staged.sh` once (ADR-002 rec 5: hook files are never applied
   automatically). Like `large_context_review_split`, no machine-wide tier.
 
 **Also read your own model, read-only.** `Read .claude/settings.json` if it exists and

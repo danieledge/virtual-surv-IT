@@ -2,12 +2,8 @@
 
 > Shared by `/engage` and `/engage-light` - both front doors open identically; light only differs
 > from step 1 onward. Repo path: `.claude/skills/.shared/engage-open.md`; installed plugin:
-> `$PLUGIN_ROOT/.claude/skills/.shared/engage-open.md`. This used to be duplicated in full inside
-> `engage-light/SKILL.md` ("read `.claude/skills/engage/SKILL.md` for the shared mechanics") - that
-> meant every `/engage-light` invocation paid for the ENTIRE parent skill (BRD/FSD chain,
-> artifact-menu machinery, the full delivery flow) just to reach this shared open, making the
-> "low-ceremony" front door cost more raw text than plain `/engage`. Extracted so both doors read
-> only this, not each other's full file.
+> `$PLUGIN_ROOT/.claude/skills/.shared/engage-open.md`. Extracted so each door reads only this
+> file, never the other's full skill (cost fix; history: docs/internal/incident-log.md).
 
 **Read `docs/team-operating-guide.md` at the open (step 0)**: the standing rules (question-tool
 discipline, 🎩 voice, clean console, outcome discipline + the required engagement-summary email,
@@ -29,153 +25,62 @@ turns between the probe and your opening banner**.
 **Check for a pre-computed probe FIRST.** If this turn's context already contains an
 `<engage-probe-result>` block (injected by the `engage_probe_prefetch` hook before your turn
 started, steady-state only - a cold interpreter cache or the hook not being wired means it
-never appears), use those values directly and skip the Bash heredoc below entirely - same
-data, zero tool calls. Otherwise (no block, or anything about it looks wrong) run the heredoc
-exactly as documented; it is the fallback, still fully live and tested, not being retired.
+never appears), use those values directly and skip the bootstrap fallback entirely - same
+data, zero tool calls.
 
-The bootstrap below is a tested Python heredoc - a drift-pinned twin of `scripts/find_plugin_root.py`
-(`tests/test_engage_open_bootstrap.py` keeps the two from ever diverging). Run it exactly as
-written, character for character - history and full rationale in
-`.claude/skills/engage/references/probe-contract.md` if something looks wrong:
+**No injected block? Try the go-written probe cache next (2026-08-18, the corp fast
+path - the live probe can take minutes on corporate boxes):** Read the FILE under the
+**PROJECT root** (the directory this session was launched in, `${CLAUDE_PROJECT_DIR}`,
+never the plugin's own clone): `VSIT/local/engage-probe.json`, and if that path does not
+exist, `.claude/engage-probe.json` (the legacy layout; the launcher writes whichever the
+project uses). One Read call each, no shell. A live session was seen reading it under the
+plugin clone instead (2026-09-12) and finding nothing. If it exists, its
+`computed_at` is recent (same day and plausibly within the hour - the hook applies the
+exact TTL and identity fingerprint mechanically; your direct read is the fallback, so be
+conservative) and nothing suggests the branch or plugin version moved since `computed_at`,
+use its `report` and `interpreter` exactly as if injected. Two live pieces remain yours: the
+resume-or-new data (`--new` needs none - zero discovery; `--resume <slug>`/no-flag runs
+ONE `<python> -m scripts.engagement_state list --menu` command), and the session stamp,
+which the first `engagement_state` command writes automatically - never hand-write it.
+A stale, missing or odd-looking cache file means fall through to the heredoc; the cache
+is an accelerator, never load-bearing.
 
-```
-CACHED=$(cat "${CLAUDE_PROJECT_DIR:-.}/.claude/.guard-interpreter" 2>/dev/null); \
-_try() { PYTHONIOENCODING=utf-8 "$1" - "$1" <<'PY'
-import sys, json, os, re, subprocess
-from pathlib import Path
+Otherwise (no block, no usable cache): **read
+`.claude/skills/engage/references/probe-bootstrap.md`** (plugin mode:
+`$PLUGIN_ROOT/.claude/skills/engage/references/probe-bootstrap.md`) **and run its bootstrap
+block exactly as written, character for character.** It is the fallback - still fully live,
+drift-pinned against `scripts/find_plugin_root.py` by `tests/test_engage_open_bootstrap.py`,
+and not being retired; it lives in that reference so a steady-state open (injected block or
+cache hit) never pays for its text. Do not reconstruct the block from memory - read the file.
 
-interp = sys.argv[1]
-home = Path.home()
-cwd = Path.cwd()
-
-def install_paths(obj):
-    out = []
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            if k == "installPath" and isinstance(v, str):
-                out.append(v)
-            else:
-                out += install_paths(v)
-    elif isinstance(obj, list):
-        for item in obj:
-            out += install_paths(item)
-    return out
-
-def is_team_root(path):
-    try:
-        p = Path(path)
-        return ("compliance-surveillance-team" in (p / ".claude-plugin/plugin.json").read_text(encoding="utf-8-sig")
-                and (p / "scripts/engage_probe.py").is_file())
-    except Exception:
-        return False
-
-def from_env():
-    seed = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
-    return seed if seed and is_team_root(seed) else ""
-
-def from_registry():
-    for name in ("installed_plugins.json", "config.json", "plugins.json"):
-        try:
-            data = json.loads((home / ".claude/plugins" / name).read_text(encoding="utf-8-sig"))
-        except Exception:
-            continue
-        for path in install_paths(data):
-            if is_team_root(path):
-                return path
-    return ""
-
-def from_config():
-    base = os.environ.get("XDG_CONFIG_HOME")
-    cfg = (Path(base) if base else home / ".config") / "virt-surv-it" / "installer.json"
-    try:
-        repo_path = json.loads(cfg.read_text(encoding="utf-8-sig")).get("repo_path") or ""
-    except Exception:
-        return ""
-    return repo_path if repo_path and is_team_root(repo_path) else ""
-
-def from_filesystem():
-    hits = []
-    pats = ("*/docs/team-operating-guide.md", "*/*/docs/team-operating-guide.md",
-            "*/*/*/docs/team-operating-guide.md", "*/*/*/*/docs/team-operating-guide.md")
-    for base in (home / ".claude/plugins/cache", home / ".claude/plugins/marketplaces"):
-        if base.is_dir():
-            for pat in pats:
-                for marker in base.glob(pat):
-                    if "compliance-surveillance-team" in marker.parts:
-                        hits.append(marker)
-    hits = [h for h in hits if is_team_root(h.parent.parent)]
-    if not hits:
-        return ""
-    def key(p):
-        return [(int(d), "") if d else (-1, s) for d, s in re.findall(r"(\d+)|(\D+)", str(p))]
-    return str(max(hits, key=key).parent.parent)
-
-root = "" if (cwd / "docs/team-operating-guide.md").is_file() else (from_env() or from_registry() or from_filesystem() or from_config())
-script = Path(root, "scripts", "engage_probe.py") if root else Path("scripts/engage_probe.py")
-if not script.is_file():
-    sys.stderr.write("PROBE-STDERR: no engage_probe.py under resolved root=%r (cwd=%s)\n" % (root, cwd))
-    sys.exit(1)
-proc = subprocess.run(
-    [interp, str(script), "--plugin-root", root, "--interpreter-name", interp],
-    capture_output=True, text=True, encoding="utf-8",
-)
-sys.stdout.write(proc.stdout)
-if proc.returncode != 0 or not proc.stdout:
-    for line in (proc.stderr or "").strip().splitlines()[-3:]:
-        sys.stderr.write("PROBE-STDERR: " + line + "\n")
-    sys.exit(1)
-sys.exit(0)
-PY
-}; \
-OUT=""; \
-if [ -n "$CACHED" ] && command -v "$CACHED" >/dev/null 2>&1; then OUT=$(_try "$CACHED"); fi; \
-if [ -z "$OUT" ]; then \
-  if [ "${OS:-}" = "Windows_NT" ]; then ORDER="python py python3"; else ORDER="python3 python py"; fi; \
-  for I in $ORDER; do \
-    OUT=$(_try "$I") && break; \
-    OUT=""; \
-  done; \
-fi; \
-if [ -n "$OUT" ]; then echo "$OUT"; else \
-echo "PROBE_FAILED - retry this exact block once by hand with your working interpreter to see the real error"; fi
-```
 
 **Run the block from wherever you already are - NEVER prepend `cd`.** The block uses
-`Path.cwd()` to detect repo-as-project vs plugin mode and to find the working project's own
-`artifacts/`; a `cd` into the plugin repo first (live corp report 2026-08-17) silently flips a
-plugin-mode session into repo-as-project and points the engagement state at the wrong project.
+`Path.cwd()` to detect the mode; a prior `cd` silently flips a plugin-mode session into
+repo-as-project and points engagement state at the wrong project (live 2026-08-17;
+incident-log #19).
 
 **Windows path rule, for every Bash call this session:** the Bash tool is Git Bash even on
 Windows, so an absolute Windows path is written with FORWARD slashes inside double quotes
-(`"C:/Users/x/project"`); backslashes are shell escapes and get eaten (live corp report
-2026-08-16: a hand-composed `cd C:\Users\...` arrived as `C:Usersdev...`, failed, and the
-open was wrongly judged probe-broken). **Never hand-compose a substitute probe - the block
-above IS the probe**; on failure it now prints the inner error itself as `PROBE-STDERR:` lines.
-That ban includes "lighter" partial probes observed live (2026-08-17): grepping the skills
-tree for probe field names, or ad-hoc `engagement_state` calls to "check first" before the
-real probe - one probe (the prefetch block or the heredoc), nothing before it, nothing
-beside it.
+(`"C:/Users/x/project"`) - backslashes are shell escapes and get eaten, and a mangled path has
+wrongly been judged a broken probe (live 2026-08-16; incident-log #12). **Never hand-compose a
+substitute probe - the bootstrap block IS the probe**, and on failure it prints the inner
+error as `PROBE-STDERR:` lines. The ban includes "lighter" partial probes - grepping for probe
+field names, ad-hoc `engagement_state` calls to "check first" (both seen live 2026-08-17) -
+one probe, nothing before it, nothing beside it.
 
-The interpreter order (warm cache first, then Windows-aware) and `PYTHONIOENCODING=utf-8` are
-still load-bearing, not decoration - the cache key is `CLAUDE_PROJECT_DIR`-scoped, not
-plugin-root-scoped (rationale: `.claude/skills/engage/references/probe-contract.md`). **On `PROBE_FAILED`**, retry the block once by hand
-(never guess, never silently give up) and read
-`.claude/skills/engage/references/probe-contract.md` (plugin mode:
-`$PLUGIN_ROOT/.claude/skills/engage/references/probe-contract.md`) - the probe's contract, the
-rationale for each part of the bootstrap, and the known failure modes. That file is for failures
-only; a healthy open never reads it.
+**On `PROBE_FAILED`**: retry the block once by hand (never guess, never silently give up) and
+read `.claude/skills/engage/references/probe-contract.md` (plugin mode:
+`$PLUGIN_ROOT/.claude/skills/engage/references/probe-contract.md`) - the probe's contract and
+known failure modes. Failures only; a healthy open never reads it.
 
 The script prints, in order: `INTERPRETER=` (python3/python/py, **or a full absolute path** -
-the cache can be pre-seeded with one, e.g. `C:\Python313\python.EXE`; live corp-Windows report,
-2026-08-14: an unquoted absolute path used directly in a later Bash command lost its backslashes
-to the shell, `command not found`. This IS `<python>` for every later script call in this
-session: use it verbatim, **always double-quoted** (`"<python>" -m scripts.<name>`, never bare)
-since a path can contain spaces or backslashes an unquoted shell word will corrupt - **never
-re-probe**), `PLUGIN_ROOT=`, `OS=Windows|POSIX` (the host, computed - **use it instead of
-inferring Windows-ness later**; the exec-consent command in
-`.claude/skills/engage/references/safety-gates.md` reads this field directly, so a Windows host
-always gets the PowerShell form shown alongside the `!` form, not only when something else in the
-conversation happens to make Windows obvious), `PYTHON_VERSION=`, `PLUGIN_VERSION=`, `BRANCH=`,
+the cache can be pre-seeded with one, e.g. `C:\Python313\python.EXE`. This IS `<python>` for
+every later script call in this session: use it verbatim, **always double-quoted**
+(`"<python>" -m scripts.<name>`, never bare - an unquoted path loses its backslashes to the
+shell; live 2026-08-14, incident-log #12 - **never re-probe**), `PLUGIN_ROOT=`,
+`OS=Windows|POSIX` (the host, computed - **use it instead of inferring Windows-ness later**;
+the exec-consent command in `.claude/skills/engage/references/safety-gates.md` reads this
+field directly), `PYTHON_VERSION=`, `PLUGIN_VERSION=`, `BRANCH=`,
 `PREV_TEAM_VERSION=`, `VERSION_CHANGED=yes|no` (computed - never re-derive it), `EXTRA_FORMATS=`,
 `REGULATORY_CITATIONS=on|off`, `LARGE_CONTEXT_REVIEW_SPLIT=on|off` (project preference - `on`
 means split a large, multi-component review by component from the start rather than waiting to
@@ -188,7 +93,7 @@ map with a `Paths` column; ADR-007 Phase 1, experimental, off by default), then,
 say so explicitly (that area's map entries are unverified, not `📊 observed`) instead of handing
 over the map's claims as settled fact; if the drift is central to what this engagement is about,
 consider offering `/map-codebase --refresh` before briefing rather than working from a known-stale
-map. (Root map only - `docs/codebase-map.d/` area files aren't covered by this open-time check,
+map. (Root map only - `VSIT/shared/map.d/` area files aren't covered by this open-time check,
 only by the full sweep at close.) `INTEGRATIONS=` appears ONLY when the project has opted into
 the first-class tracker/PR config (docs/INTEGRATIONS.md; off by default, absent line = all off,
 take no outward actions): when present, read
@@ -203,10 +108,21 @@ project has its own copy, otherwise immediately after using the printed `PLUGIN_
 proceed past the open without it.
 
 What the result gives you, and the rules attached to each:
+- **Double registration** (`DOUBLE_HOOKS=1`): the plugin is installed and this project IS the
+  team repo, so both hook registrations fire and every guard runs twice per tool call. Say so
+  in one banner line and suggest disabling the plugin for this project (`/plugin`) or opening
+  the work from another project; never disable a hook yourself.
+- **Reference roots** (`REFERENCES_DIR=`, `SHARED_DIR=`): the only two directories the open
+  reads from besides the project root. Every `references/<file>` Read is
+  `<REFERENCES_DIR>/<file>` and every `.shared/<file>` Read is `<SHARED_DIR>/<file>`, the
+  printed absolute path verbatim. Never guess a path, never list a directory above the
+  project root or the plugin install to find one, never `cd` toward the interpreter (its
+  path says where Python lives, not where the team lives). Eight of nine plugin-mode eval
+  runs on 2026-09-13 failed on exactly these three moves.
 - **Mode.** `PLUGIN_ROOT=repo-as-project` → invoke `<python> -m scripts.<name>`; any other value →
   installed plugin: **every `<python> -m scripts.<name>` in this skill means `<python>
   "$PLUGIN_ROOT/scripts/<name>.py"`** (the module form exits 1 outside the repo, so go straight to
-  the path form), and docs, templates and skill definitions resolve under `$PLUGIN_ROOT` too. The
+  the path form), and every bundled resource - docs, templates, skill definitions, `config/` data and reference files - resolves under `$PLUGIN_ROOT` too (never `find /` for one; it travels with the plugin). The
   execution gate allow-lists team script basenames, so they run consent-free. **Remember
   `PLUGIN_ROOT` for the whole session**, and persist it once the workspace exists (`set-runtime`).
 - **Branch** (`BRANCH=`): populated only when the root is a real git working directory. A
@@ -219,8 +135,12 @@ What the result gives you, and the rules attached to each:
   `PREV_TEAM_VERSION=` / `VERSION_CHANGED=`), **not** the bulky §2 entries. **Read a §2 section
   only when you actually rely on it**, and `git`-verify an anchor only then or at close, never as
   open-time round-trips; this keeps turn-0 context lean so a long engagement doesn't compact
-  prematurely. Note ⚠️ stale-looking entries in the opening summary; no map → one gets created at
   close.
+- **Session efficiency (keep the turn count down):** the Bash cwd **persists between calls**, so
+  `cd` at most once (or use the absolute paths the probe and the scripts already give you) rather
+  than re-`cd`-ing every command; **read a file once** and work from context rather than re-reading
+  the same file; and batch shell steps into one call where natural. For a burst of `engagement_state`
+  writes, pass `--no-render` on each and `render` once (see the close bookend).
 
 **Company extensions (ADR-009):** if (and only if) the probe printed a TEAM-EXTENSIONS block, read
 `.claude/skills/engage/references/extensions.md` (plugin mode:
@@ -245,7 +165,7 @@ same tip either way, never a different message, never a missing-file note. Whene
 append the tip in the SAME line, never a separate line and never repeated later: *"(want Word
 copies too? just say so, or run the installer's Document format preferences menu)"*. This is a
 project preference, not a gate: no allow-list-style refusal, and Morgan may write
-`.claude/team-preferences.json` directly if the user says yes in conversation (no consent gate on
+`VSIT/config/preferences.json` directly if the user says yes in conversation (no consent gate on
 that file, unlike hooks/settings). **Same line, append citations**: from `REGULATORY_CITATIONS=`,
 *"regulatory citations on"* or *"off (project preference)"*.
 
@@ -260,34 +180,26 @@ rule even if this stayed silent at open.
 
 **Tooling inventory (banner, one short line, every engagement).** The probe's tooling report
 already computes present/missing counts for the seven configurable analysers (cached, TTL-bound -
-**never re-probed just to compose this line**) and states outright that a missing tool degrades
-its dependent findings from 📊 measured to 🧠 inferred. That link was previously visible only in
-the raw probe output Morgan reads, never surfaced to the user - state it as one line so it's known
-before, not discovered after, a review. All seven present: *"✅ full tool-backed coverage this
-session."* Any missing: *"🧠 <tool, tool> not installed - dependent findings will be inferred, not
-measured (install for 📊 coverage)."* Name only the missing tools, not the best-effort/unsupported
-language list (TypeScript/Java/etc.) - that stays in the raw report for when it's actually
-relevant. If the user later installs a missing tool, tell them to re-run
-`bash scripts/check-review-tools.sh --refresh` (or the plugin-mode path form) rather than waiting
-out the cache TTL - stated once, not repeated every engagement.
+**never re-probed just to compose this line**). State the degradation link as one line so it's
+known before, not discovered after, a review. All seven present: *"✅ full tool-backed coverage
+this session."* Any missing: *"🧠 <tool, tool> not installed - dependent findings will be
+inferred, not measured (install for 📊 coverage)."* Name only the missing supported tools, not
+the best-effort/unsupported language list. If the user later installs a missing tool, tell them
+once to re-run `bash scripts/check-review-tools.sh --refresh` rather than waiting out the TTL.
 
 **Model (banner, one short line, every engagement).** State which model you are actually
-running as this session (e.g. *"running as Sonnet 4.6"*) - your own identity, not a file read:
-`.claude/settings.json`'s `model` key (if any) is the *configured default*, which can differ from
-what's actually running if a session overrode it via `/model` or the setting was only just
-applied. Sonnet is the documented default for the orchestrator - testing to date has not yielded
-any better results from opus for orchestration; opus remains available for critical/high-stakes
-engagements. State this every time, not only when asked - a live report (2026-08-03) found a user
-only discovered they were running sonnet from a provenance stamp buried in a signed-off email,
-well after the engagement had already run on it. If you don't know how to change it, say so:
-*"(change with `python install_helper.py`, menu option 8, or `--model-project . --model opus`)"*.
+running as this session (e.g. *"running as Sonnet 4.6"*) - your own identity, not a file read
+(`.claude/settings.json`'s `model` key is only the configured default). Sonnet is the
+documented orchestrator default; opus stays available for critical/high-stakes engagements.
+Every time, not only when asked (live 2026-08-03: a user discovered their model from a
+provenance stamp after the fact). If you don't know how to change it, say so: *"(change with
+`python install_helper.py`, menu option 8, or `--model-project . --model opus`)"*.
 
 **What's new (banner, one short line only).** Branch on the printed `VERSION_CHANGED=`; never
-re-derive it. The probe prints `WHATS_NEW=` - the newest CHANGELOG entry's heading (`WHATS_NEW=`)'s **heading line
+re-derive it. The probe prints `WHATS_NEW=` - the newest CHANGELOG entry's **heading line
 only** (the **plugin's**, or the repo's own in repo-as-project, **not** the working
-project's). The entry body is deliberately never printed - it is dev-facing detail, and it
-used to land in the transcript on every post-update open (live 2026-08-17). Do not go read
-CHANGELOG.md to expand it.
+project's). The entry body is deliberately never printed - dev-facing detail (live 2026-08-17,
+incident-log #18). Do not go read CHANGELOG.md to expand it.
 - `yes` **and** `PREV_TEAM_VERSION=` non-empty → *"🆕 Since last time (vX → vY): "* + the
   `WHATS_NEW=` title in plain words, ending *"(full detail: CHANGELOG.md)"*.
 - `yes` **and** `PREV_TEAM_VERSION=` empty (first engagement, no prior record) → *"🆕 In the

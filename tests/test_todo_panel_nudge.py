@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 import scripts.todo_panel_nudge as nudge
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 
 def _run_bare(monkeypatch, capsys, payload: dict):
@@ -35,9 +36,7 @@ def _stamped_run(run_fn, monkeypatch, capsys, payload: dict):
     if cwd:
         art = Path(cwd) / "artifacts"
         if art.is_dir():
-            (art / ".team-session.json").write_text(
-                json.dumps({"session": _SID}), encoding="utf-8"
-            )
+            (art / ".team-session.json").write_text(json.dumps({"session": _SID}), encoding="utf-8")
     return run_fn(monkeypatch, capsys, payload)
 
 
@@ -180,7 +179,7 @@ def test_staged_and_live_match_when_installed():
 
     repo = Path(__file__).resolve().parents[1]
     live = repo / "scripts" / "todo_panel_nudge.py"
-    staged = repo / "scripts" / "staged_hooks" / "todo_panel_nudge.py"
+    staged = staged_or_live("todo_panel_nudge.py")
     assert live.is_file(), f"live hook missing at {live} - it is not installed"
     assert live.read_bytes() == staged.read_bytes(), (
         "staged todo-panel nudge not yet applied - run: bash scripts/apply-todo-panel-nudge.sh"
@@ -194,9 +193,10 @@ def _load_staged_nudge():
     above correctly flags that as pending), so testing the live import would test
     unfixed code. Same pattern as test_dod_stop_gate.py's own _load_staged_gate()."""
     import importlib.util
-    from pathlib import Path
 
-    path = Path(__file__).resolve().parents[1] / "scripts" / "staged_hooks" / "todo_panel_nudge.py"
+    from _staging import staged_or_live
+
+    path = staged_or_live("todo_panel_nudge.py")  # staged copy while pending, else live (step 3.6)
     spec = importlib.util.spec_from_file_location("staged_todo_panel_nudge", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -226,3 +226,21 @@ def test_load_checker_does_not_grow_sys_path_on_repeat_calls(tmp_path):
         "a second call with the same project_root grew sys.path again - the dedup "
         "check did not hold"
     )
+
+
+def test_the_nudge_covers_a_session_without_the_todowrite_tool():
+    """Live plugin-mode session, 2026-09-14: "no TodoWrite tool in this session". The nudge
+    cannot see that, so its words must fit both cases and still name the marker that
+    silences it."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "todo_panel_nudge_wording", staged_or_live("todo_panel_nudge.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    reason = mod._reason("alpha", "delivery")
+    assert "If the TodoWrite tool is available" in reason
+    assert "If it is not" in reason and "engagement-state.json is the progress view" in reason
+    assert 'engagement_state --slug alpha log-note "todo-panel-seeded"' in reason
+    assert reason.count(". ") <= 5, "keep it short"

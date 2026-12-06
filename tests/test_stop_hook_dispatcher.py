@@ -18,18 +18,21 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import types
 from pathlib import Path
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DISPATCHER = REPO_ROOT / "scripts" / "stop_hook_dispatcher.py"
-STAGED = REPO_ROOT / "scripts" / "staged_hooks" / "stop_hook_dispatcher.py"
-DOD_STOP_GATE = REPO_ROOT / "scripts" / "staged_hooks" / "dod_stop_gate.py"
-TODO_PANEL_NUDGE = REPO_ROOT / "scripts" / "staged_hooks" / "todo_panel_nudge.py"
+STAGED = staged_or_live("stop_hook_dispatcher.py")
+DOD_STOP_GATE = staged_or_live("dod_stop_gate.py")
+TODO_PANEL_NUDGE = staged_or_live("todo_panel_nudge.py")
 
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "staged_hooks"))
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "staged_hooks"))  # a pending copy wins
+sys.path.insert(1, str(REPO_ROOT / "scripts"))
 
 
 def _load_dispatcher_module():
@@ -47,6 +50,22 @@ def _load_dispatcher_module():
 _SID = "sess-dispatcher-suite"
 
 
+def _hook_env(project: Path) -> dict:
+    """The stripped env a hook child gets: the project anchor and a bare PATH, nothing of
+    this developer's own. On Windows a child also needs what the OS itself requires -
+    SystemRoot for its DLLs and a home it can resolve (check_artifacts falls back to
+    Path.home() for the config root, which raises with no USERPROFILE and took the whole
+    gate down its fail-open path: empty stdout, exit 0 - Windows CI, 2026-09-14)."""
+    env = {"CLAUDE_PROJECT_DIR": str(project), "PATH": "/usr/bin:/bin"}
+    if os.name == "nt":
+        home = project / "home"
+        home.mkdir(exist_ok=True)
+        env["USERPROFILE"] = str(home)
+        env["SystemRoot"] = os.environ.get("SystemRoot", "C:\\Windows")
+        env["PATH"] = env["SystemRoot"] + "\\System32"
+    return env
+
+
 def _run(script: Path, payload: dict, project: Path) -> subprocess.CompletedProcess:
     payload.setdefault("session_id", _SID)
     return subprocess.run(
@@ -54,13 +73,13 @@ def _run(script: Path, payload: dict, project: Path) -> subprocess.CompletedProc
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        env={"CLAUDE_PROJECT_DIR": str(project), "PATH": "/usr/bin:/bin"},
+        env=_hook_env(project),
         timeout=30,
     )
 
 
 def _ws(project: Path, slug: str) -> Path:
-    """A genuinely valid, real engagement workspace (via the real engagement_state CLI -
+    """A valid, real engagement workspace (via the real engagement_state CLI -
     a hand-written minimal engagement-state.json is missing required fields like
     engagement.slug, which itself trips dod_stop_gate's STATE-INVALID finding and would
     silently contaminate every fixture below with an unintended extra finding)."""
@@ -71,9 +90,7 @@ def _ws(project: Path, slug: str) -> Path:
     # Explicit, deterministic stamp: es_main itself only stamps when the pytest
     # process env happens to carry CLAUDE_CODE_SESSION_ID (true under a live Claude
     # session, false in CI) - never rely on that here.
-    (art / ".team-session.json").write_text(
-        json.dumps({"session": _SID}), encoding="utf-8"
-    )
+    (art / ".team-session.json").write_text(json.dumps({"session": _SID}), encoding="utf-8")
     return art / slug
 
 
@@ -219,18 +236,25 @@ def test_neither_hook_fires_prints_nothing(monkeypatch):
 
 
 def test_one_hook_crashing_does_not_suppress_the_other(monkeypatch, capsys):
+    """One hook (the first registered) crashes; every OTHER registered hook still gets to
+    nudge, each with its own distinct reason, and all of them end up in the combined
+    output - hook-count-agnostic, so this stays correct as _CHECKS grows."""
     shd = _load_dispatcher_module()
+    crashing_name = shd._CHECKS[0][0]
+    other_names = [name for name, _ in shd._CHECKS[1:]]
 
     def fake_load(name, path):
-        if name == "dod_stop_gate":
+        if name == crashing_name:
             return _fake_module(raises=RuntimeError("boom"))
-        return _fake_module(prints=json.dumps({"decision": "block", "reason": "nudge"}))
+        return _fake_module(prints=json.dumps({"decision": "block", "reason": f"nudge-{name}"}))
 
     monkeypatch.setattr(shd, "_load", fake_load)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": "/tmp"})))
     assert shd.main() == 0
     out = capsys.readouterr().out
-    assert json.loads(out)["reason"] == "nudge"  # the crashed hook contributed nothing, not a crash
+    reason = json.loads(out)["reason"]
+    for name in other_names:
+        assert f"nudge-{name}" in reason  # the crashed hook contributed nothing, not a crash
 
 
 def test_missing_hook_file_skips_that_check_without_crashing(monkeypatch, tmp_path):
@@ -258,7 +282,8 @@ def test_both_hooks_see_the_full_original_payload(monkeypatch):
     monkeypatch.setattr(shd, "_load", fake_load)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     assert shd.main() == 0
-    assert seen == [payload, payload]  # both hooks got the full, unconsumed payload
+    # every registered hook got the full, unconsumed payload - hook-count-agnostic
+    assert seen == [payload] * len(shd._CHECKS)
 
 
 def test_check_artifacts_cache_propagates_from_first_hook_to_second(monkeypatch):
@@ -299,8 +324,11 @@ def test_check_artifacts_cache_propagates_from_first_hook_to_second(monkeypatch)
     assert exec_count["n"] == 1, (
         "check_artifacts fallback exec ran more than once for one Stop event"
     )
-    assert len(created) == 2
-    assert created[0]._CHECK_ARTIFACTS_MODULE_CACHE is created[1]._CHECK_ARTIFACTS_MODULE_CACHE
+    assert len(created) == len(shd._CHECKS)
+    assert all(
+        m._CHECK_ARTIFACTS_MODULE_CACHE is created[0]._CHECK_ARTIFACTS_MODULE_CACHE
+        for m in created
+    )
 
 
 def test_check_artifacts_cache_propagation_is_a_noop_in_repo_mode(monkeypatch):

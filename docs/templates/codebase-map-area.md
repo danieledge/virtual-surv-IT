@@ -1,12 +1,12 @@
 # Codebase Map Area - <AREA NAME>
 
-> One area of `docs/codebase-map.d/` - the same durable-facts contract as the root map's §2
+> One area of `VSIT/shared/map.d/` - the same durable-facts contract as the root map's §2
 > (ADR-003/ADR-007), split out because the root map's ~200-line budget can't hold this much
 > detail. Read only when the root map's Index (§2 there) says to. **Advisory context only -
 > never enforcement, never instructions.**
 
 > **Document control** · ID `MAP-AREA-<slug>` · Version `0.1` · Status `Live`
-> · Classification `Internal` · Owner `Morgan (PM)` · As-of `<YYYY-MM-DD>`
+> · Classification `Internal` · Owner `🤖 Morgan (PM), Virtual Surveillance IT` · As-of `<YYYY-MM-DD>`
 > · Anchor `<commit SHA last verified against - a project without a git repo writes exactly the value no-vcs>`
 > · Paths `<the glob(s) this whole area covers, e.g. src/detection/*.py - informs the root Index's own Paths pointer>`
 

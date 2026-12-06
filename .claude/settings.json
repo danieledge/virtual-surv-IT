@@ -19,7 +19,8 @@
       "Read(./**/*.pem)",
       "Read(/**/*.pem)",
       "Read(./**/*.key)",
-      "Read(/**/*.key)"
+      "Read(/**/*.key)",
+      "Edit(/*/data/raw/**)"
     ],
     "allow": [
       "Bash(python -m scripts.gen_synthetic:*)",
@@ -42,6 +43,7 @@
       "Bash(spotbugs:*)",
       "Bash(scalafmt:*)",
       "Bash(scalafix:*)",
+      "Bash(osv-scanner:*)",
       "Bash(python -m scripts.render_html:*)",
       "Bash(python3 -m scripts.render_html:*)"
     ]
@@ -49,16 +51,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "AskUserQuestion",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/.claude/hooks/run-guard.sh\" \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/scripts/locked_menu_guard.py\""
-          }
-        ]
-      },
-      {
-        "matcher": "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|WebFetch|Bash",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
@@ -82,15 +75,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/.claude/hooks/run-guard.sh\" \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/scripts/persona_anchor.py\""
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/.claude/hooks/run-guard.sh\" \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/scripts/engage_probe_prefetch.py\""
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/.claude/hooks/run-guard.sh\" \"${CLAUDE_PLUGIN_ROOT:-${CLAUDE_PROJECT_DIR:-.}}/scripts/prompt_hook_dispatcher.py\""
           }
         ]
       }

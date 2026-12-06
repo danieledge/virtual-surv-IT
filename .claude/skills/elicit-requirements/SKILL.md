@@ -1,5 +1,5 @@
 ---
-description: BA elicitation - stakeholder analysis, requirements gathering and traceability (BABOK)
+description: Engine behind `/requirements --elicit` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <the need / obligation / problem to elicit requirements for>
 disable-model-invocation: true
 ---
@@ -28,11 +28,11 @@ at the end.
    process is involved (point at `/reg-change-impact` or a process map if needed).
 4. **Acceptance criteria** in Gherkin (incl. true-positive and false-positive handling), and an
    **RTM** entry (`obligation → BRD → FSD → code → test`).
-5. For detection logic, get the relevant **`*-sme`** to confirm typology; thresholds are
+5. For detection logic, read the matching **`docs/sme/` pack** in-line to confirm typology (cite the pack); thresholds are
    SME/`tuning-analyst` decisions - flag them, don't invent.
 
 Output: an **elicitation/requirements doc** (`docs/templates/elicitation-requirements.md`) +
-stakeholder analysis, under `artifacts/`, rendered to `.html`. Where the elicitation calls for
+stakeholder analysis, under `VSIT/engagements/`, rendered to `.html`. Where the elicitation calls for
 them: **user stories** (`docs/templates/user-stories.md`), a **decision log**
 (`decision-log.md`) for the dispositioned open questions, a **process map** (`process-map.md`).
 

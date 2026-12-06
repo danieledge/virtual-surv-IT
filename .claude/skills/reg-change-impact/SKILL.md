@@ -1,12 +1,12 @@
 ---
-description: Regulatory-change impact analysis - what a changed obligation means for scenarios, controls, data and specs
+description: Engine behind `/requirements --impact` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <the regulatory change / new obligation, and the affected area>
 disable-model-invocation: true
 ---
 
 Assess the impact of a regulatory change: **$ARGUMENTS**
 
-Under the PM (CLAUDE.md §6), drive **business-analyst** (with the relevant **`*-sme`** for the
+Under the PM (CLAUDE.md §6), drive **business-analyst** (with the matching **`docs/sme/` pack** read in-line for the
 regulatory reading, and `data-quality-reviewer`/`tuning-analyst` where data or thresholds are
 touched). **Establish the change and the jurisdiction(s) first - ask via the question tool, one
 question per axis; make any mutually-exclusive axis (e.g. a single jurisdiction) single-select**
@@ -18,7 +18,7 @@ Brief and `engagement_state init` (unless `/engage` already wrote them) before s
 bookend at the end.
 
 1. **Understand the change** - what obligation changed, effective date, the new/amended
-   requirement (get the `*-sme` to read it; don't interpret regulation unaided). **Ground every
+   requirement (read it against the matching `docs/sme/` pack; don't interpret regulation unaided). **Ground every
    pinpoint citation against the regulatory register** (`config/regulatory-register.yaml`); a new
    or amended obligation belongs in the register first, not asserted from memory (ADR-001). Run
    `<python> -m scripts.check_citations <artifact>` over the output and resolve any UNVERIFIED hits.
@@ -33,7 +33,7 @@ bookend at the end.
    a target date.
 
 Output: a **reg-change impact assessment** (`docs/templates/reg-change-impact.md`) - change,
-affected items (traced), gaps, and the prioritised change plan with owners. Under `artifacts/`,
+affected items (traced), gaps, and the prioritised change plan with owners. Under `VSIT/engagements/`,
 rendered to `.html`.
 
 **Close - don't dead-end.** State the impact + the plan, then offer to kick off the highest-

@@ -24,14 +24,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(
-        f"staged_{name}", REPO_ROOT / "scripts" / "staged_hooks" / f"{name}.py"
-    )
+    spec = importlib.util.spec_from_file_location(f"staged_{name}", staged_or_live(f"{name}.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -45,9 +44,7 @@ _SID = "sess-hardening-suite"
 def _stamp_if_artifacts(project: Path) -> None:
     art = project / "artifacts"
     if art.is_dir():
-        (art / ".team-session.json").write_text(
-            json.dumps({"session": _SID}), encoding="utf-8"
-        )
+        (art / ".team-session.json").write_text(json.dumps({"session": _SID}), encoding="utf-8")
 
 
 def _run_gate(monkeypatch, capsys, payload: dict, project: Path):
@@ -89,10 +86,8 @@ def test_stop_gate_fires_in_plugin_mode_subprocess(tmp_path):
     art.mkdir(parents=True)
     (art / "START-HERE.md").write_text("Status: ⏳ in progress\n", encoding="utf-8")
     (art / "review-pass-1.md").write_text("# interim\n", encoding="utf-8")  # MISSING-HTML
-    (art / ".team-session.json").write_text(
-        json.dumps({"session": _SID}), encoding="utf-8"
-    )
-    hook = REPO_ROOT / "scripts" / "staged_hooks" / "dod_stop_gate.py"
+    (art / ".team-session.json").write_text(json.dumps({"session": _SID}), encoding="utf-8")
+    hook = staged_or_live("dod_stop_gate.py")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["CLAUDE_PROJECT_DIR"] = str(project)
     result = subprocess.run(
@@ -258,10 +253,19 @@ def test_nudge_says_finish_the_close_never_delete(tmp_path, monkeypatch, capsys)
 
 # --- 2026-08-03: cross-turn suppression (token-usage audit) - an unchanging finding must
 # nudge once, then stay silent across every later stop/turn/session, not just the same
-# stop_hook_active cycle; a NEW/DIFFERENT finding set must re-arm it. ----------------------
+# stop_hook_active cycle; a NEW/DIFFERENT finding set must re-arm it.
+#
+# 2026-09-12 (W-6): the suppression half of that was self-serve. `dod-nudged:<hash>` is a
+# deterministic hash of the findings the nudge itself prints, so recording it required none
+# of the work it claimed, and the gate then stayed silent on a unresolved finding
+# set forever. The findings come from a check_artifacts run that just happened, so a marker
+# on the CURRENT hash means the findings are STILL open - the marker no longer silences the
+# gate, and the block text calls the stale claim out. The ceiling (3 blocks per engagement,
+# then DOD-GATE-EXHAUSTED and a warning) is what stops it nudging forever instead.
+# ------------------------------------------------------------------------------------------
 
 
-def test_unchanged_finding_nudges_once_then_stays_silent_across_calls(
+def test_a_suppression_marker_does_not_silence_a_finding_that_is_still_open(
     tmp_path, monkeypatch, capsys
 ):
     from scripts.engagement_state import main as es_main
@@ -286,12 +290,15 @@ def test_unchanged_finding_nudges_once_then_stays_silent_across_calls(
     marker = m.group(1)
     assert es_main(["--dir", str(ws), "log-note", marker]) == 0
 
-    # Same finding, same hash, marker now recorded - a later stop (a fresh process, a new
-    # turn, even a new session) must go silent instead of repeating the identical nudge.
+    # Same finding, same hash, marker now recorded - and the finding is STILL there, which
+    # is the point: the marker claims work that a fresh check says did not clear anything.
+    # The gate must block again and name the stale claim, rather than take it at face value.
     capsys.readouterr()
     rc2, out2 = _run_gate(monkeypatch, capsys, {"cwd": str(tmp_path)}, tmp_path)
     assert rc2 == 0
-    assert out2 == ""
+    reason2 = json.loads(out2)["reason"]
+    assert "STILL reports the same findings" in reason2
+    assert "MISSING-HTML" in reason2
 
 
 def test_a_new_finding_re_arms_the_nudge_even_with_an_old_marker_present(
@@ -310,7 +317,7 @@ def test_a_new_finding_re_arms_the_nudge_even_with_an_old_marker_present(
     old_marker = _re.search(r'log-note "(dod-nudged:[0-9a-f]+)"', old_reason).group(1)
     assert es_main(["--dir", str(ws), "log-note", old_marker]) == 0
 
-    # A second, genuinely NEW defect appears - the finding set (and therefore its hash) is
+    # A second, NEW defect appears - the finding set (and therefore its hash) is
     # now different, so the gate must nudge again even though an (unrelated, now-stale)
     # marker already sits in the log.
     (ws / "review-pass-2.md").write_text("# more interim\n", encoding="utf-8")

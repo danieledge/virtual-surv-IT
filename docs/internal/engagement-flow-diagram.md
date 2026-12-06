@@ -1,4 +1,10 @@
-# Engagement workflow - Mermaid diagrams (v0.29.0 - point-in-time; the lifecycle gained the closing window, workspace hardening and three lifecycle hooks in 0.33.x)
+# Engagement workflow - Mermaid diagrams
+
+> **Historical, as of 0.33.** Drawn at v0.29.0 and patched since for the `VSIT/` paths, so
+> it is neither a frozen snapshot nor current. The lifecycle gained the closing window,
+> workspace hardening and three lifecycle hooks in 0.33.x, and has moved again since.
+> `engagement-flow-spec.md` and the skills themselves are the current authority; use these
+> diagrams for the shape, never for the detail.
 
 Companion to `engagement-flow-spec.md`. Diagram 0 is the simple view (core concepts only -
 simplified by omission, never by distortion); diagrams 1-4 are the complete detail: the
@@ -139,7 +145,7 @@ flowchart TD
     REV --> FIXQ{"Findings?<br/>per Q3 fix-cycle"}
     FIXQ -- "Fix, re-review<br/>(loop until no Criticals<br/>or user stops)" --> REV
     FIXQ -- "Clean or report-only" --> QA{"Execution consent<br/>marker present?"}
-    QA -- "Yes" --> QAI["INDEPENDENT QA (Linh):<br/>append-only test cycles,<br/>failed verdicts preserved as-found,<br/>QA suites RETAINED under artifacts/"]
+    QA -- "Yes" --> QAI["INDEPENDENT QA (Linh):<br/>append-only test cycles,<br/>failed verdicts preserved as-found,<br/>QA suites RETAINED under VSIT/engagements/"]
     QAI --> QAV{"QA verdict"}
     QAV -- "Fail: route fix,<br/>new cycle" --> TESTS
     QAV -- "Pass" --> INDEX

@@ -36,6 +36,26 @@ import re
 import sys
 from pathlib import Path
 
+
+def _vsit_paths():
+    """The layout resolver (VSIT migration), imported lazily.
+
+    Lazy because this file may run standalone from a bare clone where `scripts/` is not yet
+    on sys.path. Searches its own directory AND a sibling `scripts/`, because several of
+    these files also exist as staged copies under `scripts/staged_hooks/`."""
+    import sys as _sys
+
+    _here = Path(__file__).resolve().parent
+    for _candidate in (_here, _here.parent, _here.parent / "scripts"):
+        if (_candidate / "vsit_paths.py").is_file():
+            if str(_candidate) not in _sys.path:
+                _sys.path.insert(0, str(_candidate))
+            break
+    import vsit_paths
+
+    return vsit_paths
+
+
 _DOC_EXTS = (".pdf", ".docx", ".xlsx", ".xlsm", ".xls")
 _DOC_EXT_RE = re.compile(r"\.(pdf|docx|xlsx|xlsm|xls)\b", re.I)
 # Byte-level / hand-parsing reads of a document. Conservative on purpose: each pattern is a
@@ -68,7 +88,7 @@ def _pack_live(pack: Path) -> bool:
 
 
 def _engagement_live(project_root: Path) -> bool:
-    artifacts = project_root / "artifacts"
+    artifacts = _vsit_paths().engagements_dir(project_root)
     if not artifacts.is_dir():
         return False
     if _pack_live(artifacts):
@@ -113,8 +133,14 @@ def main() -> int:
             command = str(tool_input.get("command") or "")
             if "convert_file" in command:
                 return 0
-            if _DOC_EXT_RE.search(command) and _HAND_PARSE_RE.search(command):
-                return _block("shell/PowerShell hand-parsing of a binary document blocked.")
+            # Judge PER STATEMENT: the hand-parse verb and the .docx must be in the SAME
+            # segment, so a .docx named in a decision note and a `| head` on a DIFFERENT chained
+            # command no longer combine into a false block (2026-09-13). Quoted paths are NOT
+            # blanked - a real read quotes its path (`ReadAllBytes('spec.pdf')`), so blanking
+            # would miss it.
+            for seg in re.split(r"&&|\|\||[;\n]", command):
+                if _DOC_EXT_RE.search(seg) and _HAND_PARSE_RE.search(seg):
+                    return _block("shell/PowerShell hand-parsing of a binary document blocked.")
     except Exception:
         return 0  # quality redirect, not a guard: always fail open
     return 0

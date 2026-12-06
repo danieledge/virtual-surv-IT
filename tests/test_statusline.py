@@ -13,6 +13,7 @@ succeed, while the cache holds an absolute path that still resolves.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -37,11 +38,36 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _default_path() -> str:
+    """A RESTRICTED but portable PATH for the statusline subprocess.
+
+    This was hardcoded to "/usr/bin:/bin", which assumes a distro that puts python3 in
+    /usr/bin. The official python images put it in /usr/local/bin, so the script's probe loop
+    found no interpreter and every one of these tests saw "Morgan dormant" - seven failures
+    that said nothing about the statusline and everything about where this box keeps Python
+    (found by running the suite in a clean container, 2026-08-25).
+
+    The point of restricting PATH is to stop the bare-name probe succeeding by some
+    unintended route, not to assert a filesystem layout. So it is derived: the directories
+    that actually hold python3 and bash, and nothing else."""
+    wanted = []
+    for tool in ("python3", "bash"):
+        found = shutil.which(tool)
+        if found:
+            parent = str(Path(found).resolve().parent)
+            if parent not in wanted:
+                wanted.append(parent)
+    for fallback in ("/usr/bin", "/bin"):
+        if fallback not in wanted:
+            wanted.append(fallback)
+    return os.pathsep.join(wanted)
+
+
 def _run(
     project_dir: Path, payload: dict, path_env: str | None = None
 ) -> subprocess.CompletedProcess:
     env = {"HOME": str(project_dir), "CLAUDE_PROJECT_DIR": str(project_dir)}
-    env["PATH"] = path_env if path_env is not None else "/usr/bin:/bin"
+    env["PATH"] = path_env if path_env is not None else _default_path()
     # Absolute path to bash itself (not a bare "bash" lookup): a test that restricts PATH
     # to prove the interpreter cache bypasses the probe loop would otherwise also fail to
     # find bash to RUN the script in the first place.
@@ -78,7 +104,7 @@ def test_writes_the_cache_after_a_fresh_probe(tmp_path):
     assert cache.is_file()
     cached = cache.read_text(encoding="utf-8").strip()
     assert cached  # a real interpreter name was recorded
-    assert shutil.which(cached, path="/usr/bin:/bin") is not None
+    assert shutil.which(cached, path=_default_path()) is not None
 
 
 def test_existing_cache_is_reused_and_left_unchanged(tmp_path):
@@ -121,7 +147,7 @@ def test_cache_hit_bypasses_the_probe_loop_entirely(tmp_path):
     assert proc.returncode == 0
     # The bare shell-level fallback (interpreter never found at all) is the STATIC string
     # "😴 Morgan dormant" with no separators - indistinguishable in isolation from the
-    # python heredoc's OWN "😴 Morgan dormant" engagement-status text (there is genuinely no
+    # python heredoc's OWN "😴 Morgan dormant" engagement-status text (there is no
     # open engagement in this fixture). What only the successful python render can produce
     # is the " | "-joined model/cost/preferences tail, proving the interpreter actually ran.
     assert " | " in proc.stdout
@@ -224,4 +250,39 @@ def test_invalid_cached_entry_falls_back_to_the_probe_loop(tmp_path):
     # the fallback probe ran and overwrote the bogus entry with a real one
     cached = (cache_dir / ".guard-interpreter").read_text(encoding="utf-8").strip()
     assert cached != "nonexistent-interpreter-xyz"
-    assert shutil.which(cached, path="/usr/bin:/bin") is not None
+    assert shutil.which(cached, path=_default_path()) is not None
+
+
+# ------------------------------------------------ 2026-09-13 framework review, step 8.4
+def _pack_with_budget(project_dir: Path, ceiling: float) -> None:
+    pack = project_dir / "VSIT" / "engagements" / "eng-1"
+    pack.mkdir(parents=True)
+    (pack / "engagement-state.json").write_text(
+        json.dumps(
+            {"status": "in_progress", "phase": "build", "budget": {"engagement_usd": ceiling}}
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_cost_meter_shows_spend_against_the_engagement_ceiling(tmp_path):
+    _pack_with_budget(tmp_path, 20)
+    payload = _basic_payload(tmp_path)
+    payload["cost"] = {"total_cost_usd": 4.5}
+    out = _run(tmp_path, payload).stdout
+    assert "$4.50 / $20 (22%)" in out and "⚠️" not in out
+
+
+def test_cost_meter_warns_from_eighty_percent(tmp_path):
+    _pack_with_budget(tmp_path, 20)
+    payload = _basic_payload(tmp_path)
+    payload["cost"] = {"total_cost_usd": 17}
+    out = _run(tmp_path, payload).stdout
+    assert "⚠️ $17.00 / $20 (85%)" in out
+
+
+def test_cost_alone_when_no_ceiling_is_recorded(tmp_path):
+    payload = _basic_payload(tmp_path)
+    payload["cost"] = {"total_cost_usd": 1.25}
+    out = _run(tmp_path, payload).stdout
+    assert "$1.25" in out and "/ $" not in out

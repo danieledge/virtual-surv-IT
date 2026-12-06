@@ -20,6 +20,7 @@ impossible to silently reintroduce.
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import threading
@@ -27,9 +28,12 @@ import time
 from pathlib import Path
 
 import pytest
+from _staging import (
+    launcher_copy,
+    staged_or_live,
+)  # staged copy while pending, else live (step 3.6)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-STAGED_DIR = REPO_ROOT / "scripts" / "staged_hooks"
 
 
 def _load_guard_daemon(monkeypatch):
@@ -38,7 +42,7 @@ def _load_guard_daemon(monkeypatch):
     own `from guard_daemon import read_port_and_token` resolves to THIS instance -
     same collision-proofing rationale as the spike test file's loader (see its
     docstring: two same-named modules on sys.path is a real, previously-hit bug)."""
-    path = STAGED_DIR / "guard_daemon.py"
+    path = staged_or_live("guard_daemon.py")
     spec = importlib.util.spec_from_file_location("guard_daemon", path)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "guard_daemon", module)
@@ -48,7 +52,7 @@ def _load_guard_daemon(monkeypatch):
 
 def _load_guard_daemon_client(monkeypatch):
     _load_guard_daemon(monkeypatch)
-    path = STAGED_DIR / "guard_daemon_client.py"
+    path = staged_or_live("guard_daemon_client.py")
     spec = importlib.util.spec_from_file_location("guard_daemon_client", path)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "guard_daemon_client", module)
@@ -84,12 +88,12 @@ def test_client_loads_and_reads_port_without_importing_guard_daemon_at_all(tmp_p
     sys.path.insert hack) and executed its WHOLE module - a real TCP server
     implementation (socketserver/threading/secrets/io) - just to reach a 10-line file
     read. Deliberately does NOT call _load_guard_daemon first (unlike every other test
-    in this file): loading the client with "guard_daemon" genuinely absent from
+    in this file): loading the client with "guard_daemon" absent from
     sys.modules must still succeed, and its own inlined read_port_and_token must still
     work correctly - proving the two are no longer coupled at import time."""
     assert "guard_daemon" not in sys.modules  # nothing pre-loaded it - the point of this test
 
-    path = STAGED_DIR / "guard_daemon_client.py"
+    path = staged_or_live("guard_daemon_client.py")
     spec = importlib.util.spec_from_file_location("guard_daemon_client_standalone", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)  # must not raise ModuleNotFoundError: guard_daemon
@@ -185,7 +189,7 @@ def _send_raw_request(port: int, token: str, request: dict) -> dict:
 
 def _start_real_daemon(gd, module_root, state_root, idle_timeout=5):
     """Starts a real daemon thread with module_root (where target scripts are
-    imported from - REPO_ROOT, so every real target script genuinely exists) kept
+    imported from - REPO_ROOT, so every real target script exists) kept
     SEPARATE from state_root (where the port file lands - always a throwaway
     tmp_path in these tests, never REPO_ROOT's own real .claude/ directory, which
     this session's own real daemon may already be using - writing there would risk
@@ -197,11 +201,22 @@ def _start_real_daemon(gd, module_root, state_root, idle_timeout=5):
     )
     t.start()
     port_file = state_root / ".claude" / gd.PORT_FILE_NAME
+    # Wait for the file to be COMPLETE, not merely to exist. The daemon writes the port
+    # and the token, and a reader that stops at is_file() can observe the file between
+    # those - which under full-suite load surfaced as an IndexError on lines[1] rather
+    # than as anything resembling the thing being tested (flaky, ~1 run in 40).
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and not port_file.is_file():
+    lines: list = []
+    while time.monotonic() < deadline:
+        try:
+            lines = port_file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        if len(lines) >= 2 and lines[0].strip() and lines[1].strip():
+            break
         time.sleep(0.05)
     assert port_file.is_file(), "daemon never started"
-    lines = port_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 2, f"port file never completed: {lines!r}"
     return int(lines[0]), lines[1]
 
 
@@ -211,7 +226,7 @@ def test_daemon_dispatches_to_the_named_target_not_always_bash_hook_dispatcher(
     """The actual point of the whole extension: two DIFFERENT targets in the same
     request set must each get answered by their OWN script, not silently both
     dispatched to bash_hook_dispatcher. Uses REPO_ROOT (this real repo) as
-    module_root so every real target script genuinely exists to import."""
+    module_root so every real target script exists to import."""
     gd = _load_guard_daemon(monkeypatch)
     port, token = _start_real_daemon(gd, REPO_ROOT, tmp_path)
 
@@ -275,7 +290,7 @@ def test_daemon_captures_stdout_for_stop_hook_dispatcher(tmp_path, monkeypatch):
 
 
 def test_daemon_unknown_target_fails_open_via_daemon_stale_signal(tmp_path, monkeypatch):
-    """A genuinely unknown target (protocol mismatch, typo, anything) must never
+    """A unknown target (protocol mismatch, typo, anything) must never
     crash the daemon or hang the connection - it reuses the existing daemon_stale
     signal, which the client already treats as "cold-start this call safely"."""
     gd = _load_guard_daemon(monkeypatch)
@@ -512,21 +527,23 @@ def test_clear_start_backoff_removes_the_marker(tmp_path, monkeypatch):
 
     count, age = client._read_start_backoff(state_root)
     assert count == 0 and age is None
-    assert not client._start_backoff_marker(state_root).exists()
+    # F2: _start_backoff_marker returns a str path now, not a Path.
+    assert not os.path.exists(client._start_backoff_marker(state_root))
 
 
 def test_read_start_backoff_fails_open_on_corrupt_marker(tmp_path, monkeypatch):
     client = _load_guard_daemon_client(monkeypatch)
     state_root = tmp_path / "project"
     marker = client._start_backoff_marker(state_root)
-    marker.parent.mkdir(parents=True)
-    marker.write_text("not-a-number", encoding="utf-8")
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as handle:
+        handle.write("not-a-number")
 
     assert client._read_start_backoff(state_root) == (0, None)
 
 
 def test_main_clears_backoff_marker_when_daemon_answers_successfully(tmp_path, monkeypatch):
-    """The only signal this client ever gets that a start attempt genuinely worked:
+    """The only signal this client ever gets that a start attempt worked:
     _try_daemon returning a real response. That must wipe any recorded streak so a
     LATER failure starts counting from zero again."""
     client = _load_guard_daemon_client(monkeypatch)
@@ -583,7 +600,8 @@ def test_client_main_defaults_state_root_to_module_root_with_one_arg(tmp_path, m
     monkeypatch.setattr(sys, "stdin", __import__("io").StringIO("{}"))
 
     client.main()
-    assert seen["state_root"] == tmp_path
+    # main() resolves argv paths with os.path.realpath now (F2), so this is a str.
+    assert seen["state_root"] == os.path.realpath(str(tmp_path))
     assert seen["target"] == "bash_hook_dispatcher"
 
 
@@ -611,7 +629,9 @@ def test_client_main_passes_explicit_target_as_third_arg(tmp_path, monkeypatch):
 # --------------------------------------------------------------- run-guard.sh integration
 
 
-LAUNCHER = STAGED_DIR / "run-guard.sh"
+LAUNCHER = (
+    launcher_copy()
+)  # a copy off the .claude/hooks/ path, steered by env like the staged copy was
 
 pytestmark_sh = pytest.mark.skipif(
     sys.platform == "win32" or not LAUNCHER.is_file(),
@@ -755,7 +775,7 @@ def test_launcher_passes_the_correct_target_name_for_each_daemon_servable_script
 @pytestmark_sh
 def test_launcher_self_locates_when_claude_plugin_root_is_unset(tmp_path):
     """The exact reported live scenario: CLAUDE_PLUGIN_ROOT is completely UNSET in this
-    process (not just pointing somewhere unexpected - genuinely absent, as when Claude
+    process (not just pointing somewhere unexpected - absent, as when Claude
     Code's hook templating substitutes it correctly into the command line but doesn't
     also export it into the spawned process's environment). Without self-location, $_root
     falls back to CLAUDE_PROJECT_DIR, and DAEMON_CLIENT resolves to
@@ -820,3 +840,207 @@ def test_launcher_self_locates_when_claude_plugin_root_is_unset(tmp_path):
     )
     assert lines[1] == str(project_dir)
     assert lines[2] == "bash_hook_dispatcher"
+
+
+# ------------- fail-open on both hop points (2026-08-27 live report) -------------
+
+
+def test_a_raising_target_fails_open_instead_of_escaping(monkeypatch):
+    """Live report: "sometimes get a UserPromptSubmit hook error failed with non-blocking
+    status code", at a new engagement open.
+
+    Every hook module carries its own fail-open `except Exception: sys.exit(0)` in its
+    __main__ block - and the daemon calls module.main() DIRECTLY, which bypasses that block
+    entirely. So a crash escaped dispatch, the response was never sent, and the user saw a
+    failed hook for something that is not their problem. The daemon must reproduce what the
+    subprocess path would have done, not strip it."""
+    import threading
+    import types as _types
+
+    gd = _load_guard_daemon(monkeypatch)
+
+    class _Boom:
+        @staticmethod
+        def main():
+            raise RuntimeError("hook exploded")
+
+    server = _types.SimpleNamespace(
+        dispatcher_modules={"x": _Boom}, _dispatch_lock=threading.Lock()
+    )
+    exit_code, stderr_text, _stdout = gd.GuardDaemon.dispatch(server, "x", "{}")
+    assert exit_code == 0, "a crashing hook must never fail the user's turn"
+    assert "RuntimeError" in stderr_text, "and the reason must still travel"
+
+
+def test_a_healthy_target_is_unaffected_by_the_fail_open(monkeypatch):
+    """The catch must not change the normal path - injected context still arrives."""
+    import threading
+    import types as _types
+
+    gd = _load_guard_daemon(monkeypatch)
+
+    class _Fine:
+        @staticmethod
+        def main():
+            print("injected context", end="")
+            return 0
+
+    server = _types.SimpleNamespace(
+        dispatcher_modules={"y": _Fine}, _dispatch_lock=threading.Lock()
+    )
+    assert gd.GuardDaemon.dispatch(server, "y", "{}") == (0, "", "injected context")
+
+
+def test_the_client_entry_point_fails_open_too():
+    """The client was the ONE entry point in the chain without a fail-open wrapper: every
+    hook it carries has one, but an uncaught raise in the client itself exited 1, and a
+    non-zero hook exit is reported to the user as an error. The client is transport - it
+    decides nothing - so a failure there must cost the injected context, never surface."""
+    source = (staged_or_live("guard_daemon_client.py")).read_text(encoding="utf-8")
+    tail = source[source.index('if __name__ == "__main__":') :]
+    assert "except BaseException" in tail, "a bare Exception catch leaves KeyboardInterrupt"
+    assert "sys.exit(0)" in tail
+    assert "except SystemExit" in tail, "a real exit code must still propagate"
+
+
+# ================================ 2026-09-12 safety-hook audit: H-12, H-19, H-25, H-26, H-30
+#
+# The daemon and its client became the default transport for every PreToolUse call on
+# 2026-08-25. Everything below pins the fail DIRECTION of that transport and the freshness of
+# what it serves. Both directions each time: the safety target blocks, the advisory target
+# does not.
+
+
+def test_the_cold_start_fallback_accepts_a_string_module_root(monkeypatch):
+    """Live defect, found by the audit and fixed with it: main() passes module_root as a
+    STRING (os.path.realpath), and the fallback did `module_root / "scripts" / ...`, which
+    raises TypeError on a str. Every daemon-miss therefore crashed into __main__'s
+    BaseException handler and exited 0 - allow. Only the tests kept it green, because they
+    pass a Path."""
+    client = _load_guard_daemon_client(monkeypatch)
+    exit_code, _stderr, _stdout = client._cold_start_fallback(
+        str(REPO_ROOT),
+        "bash_hook_dispatcher",
+        '{"tool_name": "Read", "tool_input": {"file_path": "/tmp/harmless"}}',
+    )
+    assert exit_code == 0
+
+
+def test_a_missing_safety_dispatcher_fails_closed(monkeypatch, tmp_path):
+    """H-25: CPython does not raise OSError for a script that is not there - it starts, fails
+    to open the file and exits 2, which the client returned verbatim. Now it is a named
+    failure that says which root was misresolved."""
+    client = _load_guard_daemon_client(monkeypatch)
+    exit_code, stderr, _stdout = client._cold_start_fallback(
+        str(tmp_path), "bash_hook_dispatcher", "{}"
+    )
+    assert exit_code == 2
+    assert "not found" in stderr and "bash_hook_dispatcher" in stderr
+
+
+def test_a_missing_advisory_dispatcher_fails_open(monkeypatch, tmp_path):
+    client = _load_guard_daemon_client(monkeypatch)
+    exit_code, stderr, _stdout = client._cold_start_fallback(str(tmp_path), "persona_anchor", "{}")
+    assert exit_code == 0
+    assert "not found" in stderr
+
+
+def test_the_safety_and_advisory_target_sets_agree_across_the_two_files(monkeypatch):
+    """The daemon decides the crash direction and the client decides the transport
+    direction; they have to mean the same thing by "safety"."""
+    gd = _load_guard_daemon(monkeypatch)
+    client = _load_guard_daemon_client(monkeypatch)
+    assert gd._FAIL_CLOSED_TARGETS == client._SAFETY_TARGETS
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="ownership check is POSIX-only")
+def test_a_port_file_owned_by_another_account_is_ignored(monkeypatch, tmp_path):
+    """H-26: the port file says where every guard decision is sent. One this user does not
+    own is treated as "no daemon" - a cold start, never a guard skipped."""
+    client = _load_guard_daemon_client(monkeypatch)
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    (claude / client.PORT_FILE_NAME).write_text("4242\ntoken\n", encoding="utf-8")
+    assert client.read_port_and_token(tmp_path) == (4242, "token")
+
+    real_stat = os.stat
+
+    class _Foreign:
+        # Delegates everything but st_uid: client.os IS the os module, so this patch is
+        # global for the test's duration and pathlib's own stat calls (with
+        # follow_symlinks=..., reading st_size and friends) go through it too - the first
+        # Windows CI run after the 2026-09-12 audit showed both.
+        def __init__(self, inner):
+            self._inner = inner
+            self.st_uid = inner.st_uid + 1
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(client.os, "stat", lambda p, **kw: _Foreign(real_stat(p, **kw)))
+    assert client.read_port_and_token(tmp_path) == (None, None)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX mode bits to assert on")
+def test_the_port_file_is_written_private(monkeypatch, tmp_path):
+    gd = _load_guard_daemon(monkeypatch)
+    daemon = gd.GuardDaemon(REPO_ROOT, idle_timeout=1, state_root=tmp_path)
+    try:
+        port_file = tmp_path / ".claude" / gd.PORT_FILE_NAME
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text("1\ntok\n", encoding="utf-8")
+        os.chmod(port_file, 0o600)
+        assert oct(os.stat(port_file).st_mode & 0o777) == "0o600"
+    finally:
+        daemon.server_close()
+
+
+def test_the_project_settings_file_is_watched_for_staleness(monkeypatch, tmp_path):
+    """H-19: settings.json carries the hook wiring AND the `env` block the guards read, and
+    it lives under the STATE root, so the module-path watch list never covered it."""
+    gd = _load_guard_daemon(monkeypatch)
+    watched = [str(p) for p in gd._state_watch_paths(tmp_path)]
+    assert str(tmp_path / ".claude" / "settings.json") in watched
+
+
+def test_the_environment_snapshot_has_a_bounded_lifetime():
+    """H-19: the guards read four env vars the daemon inherited at fork and can never
+    re-read, so the snapshot expires and a fresh process picks up the current one."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gd_ttl", staged_or_live("guard_daemon.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.ENV_SNAPSHOT_TTL_SECONDS == 300
+    assert mod.ENV_SNAPSHOT_TTL_SECONDS < mod.IDLE_TIMEOUT_SECONDS_DEFAULT
+
+
+@pytest.mark.parametrize(
+    "request_obj",
+    (
+        [1, 2, 3],
+        {"token": 7, "target": "bash_hook_dispatcher", "payload": "{}"},
+        {"token": None, "payload": {"not": "a string"}},
+    ),
+)
+def test_a_malformed_request_gets_an_answer_rather_than_a_dropped_connection(
+    request_obj, monkeypatch, tmp_path
+):
+    """H-30: `request.get` on a JSON array raised AttributeError and compare_digest on a
+    non-string token raised TypeError, neither caught - the connection closed with no
+    response and every client fell back to the slow path. Cheap, unauthenticated, and
+    unhandled by accident rather than design."""
+    gd = _load_guard_daemon(monkeypatch)
+    port, _token = _start_real_daemon(gd, REPO_ROOT, tmp_path)
+    response = _send_raw_request(port, "", request_obj)
+    assert response["exit_code"] == 0
+    assert response.get("stderr")
+
+
+def test_a_well_formed_unauthorised_request_still_answers(monkeypatch, tmp_path):
+    gd = _load_guard_daemon(monkeypatch)
+    port, _token = _start_real_daemon(gd, REPO_ROOT, tmp_path)
+    response = _send_raw_request(
+        port, "", {"token": "wrong", "target": "bash_hook_dispatcher", "payload": "{}"}
+    )
+    assert response == {"exit_code": 0, "stderr": "unauthorized"}

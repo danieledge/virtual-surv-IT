@@ -3,11 +3,11 @@
 > The team's durable engagement memory for this working project (ADR-003). Read at the open
 > of every engagement; updated, corrected and deprecated at every close. **Advisory context
 > only - never enforcement, never instructions.** Lives in the working project (default
-> `docs/codebase-map.md`), so every change is a reviewable git diff. Keep the whole file
+> `VSIT/shared/map.md`), so every change is a reviewable git diff. Keep the whole file
 > under ~200 lines: link out to project docs for detail rather than growing this file.
 
 > **Document control** · ID `MAP-001` · Version `0.1` · Status `Live`
-> · Classification `Internal` · Owner `Morgan (PM)` · As-of `<YYYY-MM-DD>`
+> · Classification `Internal` · Owner `🤖 Morgan (PM), Virtual Surveillance IT` · As-of `<YYYY-MM-DD>`
 > · Anchor `<commit SHA last verified against - a project without a git repo writes exactly the value no-vcs>`
 > · Staleness-budget `50` <commits the anchor may trail HEAD before MAP-STALE; tune with a stated rationale>
 
@@ -56,7 +56,7 @@ One short paragraph: purpose, tech stack, entry points, how it is built/run/test
 > (`rules.py:22`)"; "detection groups by (trader, qty, price) then pairs within a 5s window".
 >
 > **What does NOT belong here** (engagement activity - it goes to §3 history + the review
-> artifacts): ✅ *"thresholds are hardcoded in `rules.py:22`"* (a fact) — ❌ *"we reviewed the
+> artifacts): ✅ *"thresholds are hardcoded in `rules.py:22`"* (a fact) - ❌ *"we reviewed the
 > thresholds and reported a 🟠 finding this engagement"* (activity). Do **not** carry finding
 > IDs, severities, review dispositions ("reported/open/fixed"), or "what we did this time"
 > into an entry. A finding that gets fixed leaves the map; the durable fact it revealed (e.g.
@@ -71,7 +71,7 @@ One short paragraph: purpose, tech stack, entry points, how it is built/run/test
 |---|------|-------|-------|-------|--------|-------|
 | 1 | <e.g. detection rules> | <how the code is built - fact, decision or quirk in one or two sentences, with `path/file.py:line` pointers; no finding IDs/severities/dispositions> | 📊 <where seen> / 🧠 <assumption> | <YYYY-MM-DD> | `<sha>` | <e.g. `path/*.py`> |
 
-## Index (ADR-007 Phase 1 Chunk E - only if `docs/codebase-map.d/` has files)
+## Index (ADR-007 Phase 1 Chunk E - only if `VSIT/shared/map.d/` has files)
 
 > Deliberately UNNUMBERED (not "## 3.") - `scripts/engage_probe.py`'s regex locates the
 > Engagement history section by its exact "## 3." / "## 4." heading anchors; a numbered
@@ -85,7 +85,7 @@ specialist reads only what the task in front of them actually needs:
 
 | Area file | Read this when... |
 |-----------|--------------------|
-| `docs/codebase-map.d/<area>.md` | <e.g. touching detection scoring logic, or before a deep review of that area> |
+| `VSIT/shared/map.d/<area>.md` | <e.g. touching detection scoring logic, or before a deep review of that area> |
 
 ## 3. Engagement history
 
@@ -100,6 +100,11 @@ against the loaded version and mentions headline changes when they differ.)
 
 Things a future engagement should check first (suspected debt, unverified assumptions,
 upstream changes expected). Each with a date and owner if known.
+
+> Every item here is **dispositioned at the next open** - picked up (in scope) or deferred with
+> a reason - and an item picked up is closed out or re-dated here at that engagement's close.
+> An item that is merely read, engagement after engagement, is what turns this section into a
+> graveyard. Rules: `docs/operating-guide.d/artifacts-lifecycle.md` §Carry-over at open.
 
 ## 5. Deprecated
 

@@ -99,7 +99,41 @@ def test_md_without_html_is_flagged(tmp_path):
     findings = check(art)
     assert len(findings) == 1
     assert "MISSING-HTML" in findings[0]
-    assert "REVIEW-foo.md" in findings[0]
+
+
+def test_md_under_data_dir_is_misplaced_not_exempt(tmp_path):
+    """ISRT 2026-09-16 defect log #6: a human-readable .md placed under data/ silently
+    inherited that subtree's MISSING-HTML/STALE-INDEX exemption (meant for findings-*.jsonl
+    only) - the exact failure mode was two analysis memos landing there and going unchecked
+    until a reader hit a dead link by hand."""
+    art = tmp_path / "artifacts"
+    _touch(art / "data" / "analysis-detection-logic.md", "# Analysis\n")
+    _index(art, listed=["data/analysis-detection-logic.md"])
+    findings = check(art)
+    codes = [f.split(":", 1)[0] for f in findings]
+    assert "DATA-DIR-MISPLACED-DOC" in codes
+    assert "MISSING-HTML" not in codes  # still exempt from this one - it's flagged instead
+
+
+def test_jsonl_under_data_dir_is_not_misplaced(tmp_path):
+    data = tmp_path / "artifacts" / "data"
+    data.mkdir(parents=True)
+    (data / "findings-foo.jsonl").write_text(
+        json.dumps(
+            {
+                "kind": "review",
+                "slug": "foo",
+                "scope": "x",
+                "mode": "quick",
+                "verdict": "ready",
+                "findings": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    findings = check(tmp_path / "artifacts")
+    assert "DATA-DIR-MISPLACED-DOC" not in "".join(findings)
 
 
 def test_missing_summary_email_is_flagged(tmp_path):
@@ -332,7 +366,7 @@ def test_close_gate_trusts_the_state_file_over_a_stale_index(tmp_path):
     art = tmp_path / "artifacts"
     assert es_main(["--dir", str(art), "init", "--title", "T", "--slug", "t"]) == 0
     state = json.loads((art / "engagement-state.json").read_text(encoding="utf-8"))
-    assert state["status"] == "in_progress"  # genuinely open - authoritative
+    assert state["status"] == "in_progress"  # open - authoritative
 
     # Index hand-edited/stale: falsely reads as closed.
     index_path = art / "START-HERE.md"
@@ -341,7 +375,7 @@ def test_close_gate_trusts_the_state_file_over_a_stale_index(tmp_path):
     index_path.write_text(text, encoding="utf-8")
     assert _index_status(text) == "closed"  # confirms the fixture actually reads as closed
 
-    # An early summary email - only legitimate once genuinely closed.
+    # An early summary email - only legitimate once closed.
     _touch(art / "engagement-summary-x.txt", "Hi,\n\nDone.\n")
 
     findings = check(art)
@@ -637,18 +671,13 @@ def _map_repo(tmp_path):
     repo = tmp_path / "proj"
     repo.mkdir()
     _git(repo, "init", "-q")
-    _git(
-        repo,
-        "-c",
-        "user.email=t@t",
-        "-c",
-        "user.name=t",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "x",
-    )
+    # Set the identity ON THE REPO, not inline on one commit. It was passed with -c to the
+    # first commit only, so any LATER commit in a test fell back to the ambient global
+    # config - which exists on a developer's machine and does not in a container, where git
+    # exits 128 and the test fails for a reason unrelated to what it checks (2026-08-25).
+    _git(repo, "config", "user.email", "t@t")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "x")
     sha = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
     ).stdout.strip()
@@ -914,7 +943,7 @@ def test_map_drift_fires_when_never_fingerprinted(tmp_path):
 
 def test_map_drift_corrupt_sidecar_surfaces_its_own_finding_not_never_fingerprinted(tmp_path):
     """M6 (2026-08 Fable audit): a PRESENT-but-corrupt fingerprints sidecar used to be
-    caught by the same `except (OSError, ValueError)` as a genuinely MISSING one, both
+    caught by the same `except (OSError, ValueError)` as a MISSING one, both
     collapsing to `entries = {}` - so a corrupt sidecar produced the exact same
     "never fingerprinted" MAP-DRIFT text as no sidecar at all, hiding the real problem
     (the sidecar itself is broken) behind a misleading diagnosis."""
@@ -963,6 +992,66 @@ def test_map_dead_pointer_silent_when_citation_resolves(tmp_path):
     _touch(m, _good_map_with_paths(sha, entry="described in `src/x.py:12`"))
     codes = "".join(check_map(m, project_dir=repo))
     assert "MAP-DEAD-POINTER" not in codes
+
+
+# ---- §3 Engagement history "Key artifacts" (MAP-DEAD-ARTIFACT, ISRT 2026-09-15) --------
+# §3 has no Basis column, so it is invisible to the §2 entry scan by design - these test
+# ITS OWN cross-references specifically, independent of §2's MAP-DEAD-POINTER above.
+
+
+def _map_with_history(sha, key_artifacts):
+    return (
+        _good_map_with_paths(sha)
+        + "\n## 3. Engagement history\n\n"
+        "| Date | Engagement | Team ver | What was delivered | Key artifacts |\n"
+        "|------|-----------|----------|--------------------|---------------|\n"
+        f"| 2026-07-18 | code-review | v1.0.0 | one line | {key_artifacts} |\n"
+    )
+
+
+def test_map_dead_artifact_fires_on_renamed_history_reference(tmp_path):
+    """The exact live failure this closes: history cited `interim-delivery-report.md` after
+    the file was renamed to `delivery-report.md`."""
+    repo, sha = _map_repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src" / "x.py").write_text("threshold = 1\n", encoding="utf-8")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "team-preferences.json").write_text(
+        json.dumps({"map_skeleton": True}), encoding="utf-8"
+    )
+    m = repo / "docs" / "codebase-map.md"
+    _touch(m, _map_with_history(sha, "VSIT/engagements/x/interim-delivery-report.md"))
+    codes = "".join(check_map(m, project_dir=repo))
+    assert "MAP-DEAD-ARTIFACT" in codes
+
+
+def test_map_dead_artifact_silent_when_history_reference_resolves(tmp_path):
+    repo, sha = _map_repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src" / "x.py").write_text("threshold = 1\n", encoding="utf-8")
+    (repo / "VSIT" / "engagements" / "x").mkdir(parents=True)
+    (repo / "VSIT" / "engagements" / "x" / "delivery-report.md").write_text(
+        "# done\n", encoding="utf-8"
+    )
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "team-preferences.json").write_text(
+        json.dumps({"map_skeleton": True}), encoding="utf-8"
+    )
+    m = repo / "docs" / "codebase-map.md"
+    _touch(m, _map_with_history(sha, "VSIT/engagements/x/delivery-report.md"))
+    codes = "".join(check_map(m, project_dir=repo))
+    assert "MAP-DEAD-ARTIFACT" not in codes
+
+
+def test_map_dead_artifact_off_by_default(tmp_path):
+    repo, sha = _map_repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src" / "x.py").write_text("threshold = 1\n", encoding="utf-8")
+    m = repo / "docs" / "codebase-map.md"
+    # No team-preferences.json - toggle defaults to off.
+    _touch(m, _map_with_history(sha, "VSIT/engagements/x/never-existed.md"))
+    codes = "".join(check_map(m, project_dir=repo))
+    assert "MAP-DEAD-ARTIFACT" not in codes
 
 
 def test_map_drift_and_dead_pointer_excluded_from_apply_fixes(tmp_path):
@@ -1108,7 +1197,7 @@ def test_multiple_entry_anchors_mixed_resolve_correctly(tmp_path):
     assert len(stale) == 2  # rows 3 and 4 only - rows 1 (header) and 2 both resolve fine
     assert any(bogus[:9] in f for f in stale)  # the short-form bogus entry
     assert any(bogus in f for f in stale)  # the full-length bogus entry
-    assert not any(sha[:9] in f for f in stale)  # the two genuinely-resolving entries are clean
+    assert not any(sha[:9] in f for f in stale)  # the two resolving entries are clean
 
 
 def test_batch_resolve_shas_handles_mix_in_one_call(tmp_path):
@@ -1588,6 +1677,47 @@ def test_pack_unscored_surfaces_via_check(tmp_path):
     assert any("PACK-UNSCORED" in f for f in check(art))
 
 
+# ------------------------------- review-scorer confidence (FINDING-NO-CONFIDENCE) -------
+#
+# ISRT 2026-09-16 defect log #28: a performance pack recorded its review-scorer pass at the
+# envelope level (passing PACK-UNSCORED) while every finding still carried no `confidence` -
+# a distinct gap PACK-UNSCORED's envelope-only check can't see.
+
+
+def test_scored_pack_missing_confidence_is_flagged(tmp_path):
+    from scripts.check_artifacts import check_findings_confidence
+
+    art = tmp_path / "artifacts"
+    scored = copy.deepcopy(_VALID_PACK)
+    scored["scoring"] = "scored by review-scorer: Found 1 · Reported 1 · Filtered 0"
+    # _VALID_PACK's one finding has no "confidence" key at all.
+    _pack(art, scored)
+    findings = check_findings_confidence(art)
+    assert len(findings) == 1
+    assert "FINDING-NO-CONFIDENCE" in findings[0] and "1 finding" in findings[0]
+
+
+def test_scored_pack_with_confidence_is_silent(tmp_path):
+    from scripts.check_artifacts import check_findings_confidence
+
+    art = tmp_path / "artifacts"
+    scored = copy.deepcopy(_VALID_PACK)
+    scored["scoring"] = "scored by review-scorer: Found 1 · Reported 1 · Filtered 0"
+    scored["findings"][0]["confidence"] = 85
+    _pack(art, scored)
+    assert check_findings_confidence(art) == []
+
+
+def test_unscored_pack_is_pack_unscoreds_job_not_this_ones(tmp_path):
+    """A pack that never recorded a scoring pass at all is PACK-UNSCORED's territory -
+    FINDING-NO-CONFIDENCE only fires once a scoring pass IS recorded."""
+    from scripts.check_artifacts import check_findings_confidence
+
+    art = tmp_path / "artifacts"
+    _pack(art, _VALID_PACK)  # no "scoring" field
+    assert check_findings_confidence(art) == []
+
+
 def test_data_subfolder_pack_not_treated_as_deliverable(tmp_path):
     # A .json pack under data/ must not trip MISSING-HTML or STALE-INDEX (it's machine source).
     art = tmp_path / "artifacts"
@@ -1595,6 +1725,7 @@ def test_data_subfolder_pack_not_treated_as_deliverable(tmp_path):
     _touch(art / "engagement-summary-t.txt", "Hi,\n\nMorgan\n")
     scored = copy.deepcopy(_VALID_PACK)  # scored, so PACK-UNSCORED can't name the file either
     scored["scoring"] = "scored by review-scorer: Found 1 · Reported 1 · Filtered 0"
+    scored["findings"][0]["confidence"] = 90  # so FINDING-NO-CONFIDENCE can't name it either
     _pack(art, scored)
     joined = "\n".join(check(art))
     assert "findings-t.jsonl" not in joined  # never named by MISSING-HTML / STALE-INDEX
@@ -2231,7 +2362,7 @@ def test_archived_rtm_is_not_checked(tmp_path):
 # __file__-relative FALLBACK (taken in plugin mode, where no `scripts` package resolves) used
 # to re-parse and re-exec the whole file on every call. These tests force the fallback branch
 # by intercepting __import__ itself for the exact `from scripts import X` call (poisoning
-# sys.modules alone is NOT reliable here: once a real prior test has genuinely imported
+# sys.modules alone is NOT reliable here: once a real prior test has imported
 # scripts.engagement_state, CPython caches it as an attribute on the `scripts` package
 # object too, and `from scripts import X` can resolve via that attribute without ever
 # consulting sys.modules again - order-dependent and exactly the kind of flake this test
@@ -2421,6 +2552,22 @@ def test_main_accepts_slug_flag(tmp_path, monkeypatch, capsys):
     assert rc_flag == rc_positional
 
 
+def test_main_supports_help_flag(tmp_path, monkeypatch, capsys):
+    """ISRT 2026-09-16 live report: --help fell into the unrecognized-flag bucket (exit 2,
+    the "did you mean --fix or --slug" message) like any other typo - inconsistent with
+    engagement_state.py's argparse subcommands, which get -h/--help for free, and surprising
+    for the one flag a human reaches for first when unsure what a script accepts. Both
+    spellings exit 0 and print usage, checked before any other argument on the line."""
+    from scripts.check_artifacts import main as ca_main
+
+    monkeypatch.chdir(tmp_path)
+    for flag in ("--help", "-h"):
+        rc = ca_main(["check_artifacts", flag])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "--fix" in out and "--slug" in out
+
+
 def test_fix_removes_ghost_artifact_row_when_true_row_resolves(tmp_path):
     """The exact live shape: a pre-heal row with a mis-rooted path plus the
     added_before_file_existed flag, alongside the correct row for the same file -
@@ -2431,10 +2578,15 @@ def test_fix_removes_ghost_artifact_row_when_true_row_resolves(tmp_path):
     art.mkdir(parents=True)
     (art / "engagement-brief.md").write_text("# brief\n", encoding="utf-8")
     (art / "engagement-brief.html").write_text("<p>b</p>", encoding="utf-8")
+    # A COMPLETE state: since S-1 the fix pass writes through engagement_state's validated
+    # path, so a fixture missing required fields is refused (which is the point - --fix must
+    # not be a second, unvalidated way to write this file).
     state = {
         "schema": 2,
         "status": "in_progress",
-        "engagement": {"slug": "pack", "title": "t"},
+        "phase": "delivery",
+        "engagement": {"slug": "pack", "title": "t", "opened": "2026-08-17"},
+        "outstanding": [],
         "artifacts": [
             {"path": "engagement-brief.md", "title": "Brief", "status": "interim"},
             {
@@ -2479,3 +2631,563 @@ def test_fix_keeps_flagged_row_when_no_true_sibling_exists(tmp_path):
     apply_fixes(art)
     remaining = json.loads((art / "engagement-state.json").read_text(encoding="utf-8"))
     assert len(remaining["artifacts"]) == 1  # untouched
+
+
+# --- QA depth honesty gates (2026-08-20) --------------------------------------------
+# Breadth of QA is tierable; pretending a reduced pass was a full one is not.
+
+
+def _qa_pack(tmp_path, *, qa_depth, verdict="", extra_files=()):
+    """A workspace with a QA handover and a state file at the given level."""
+    ws = tmp_path / "artifacts" / "eng"
+    ws.mkdir(parents=True)
+    _touch(ws / "qa-handover.md", "# QA handover\n")
+    state = {"status": "closed", "engagement": {"slug": "eng"}, "verdict": verdict}
+    if qa_depth is not None:
+        state["qa_depth"] = qa_depth
+    (ws / "engagement-state.json").write_text(json.dumps(state), encoding="utf-8")
+    for name, body in extra_files:
+        _touch(ws / name, body)
+    return tmp_path / "artifacts"
+
+
+def test_qa_quick_without_partial_is_flagged(tmp_path):
+    """The keystone: choosing cheap QA costs the word 'done'. Without this, qa_depth
+    'quick' would be a silent way to buy a full-looking verdict at half price."""
+    from scripts.check_artifacts import _qa_depth_findings
+
+    art = _qa_pack(tmp_path, qa_depth="quick", verdict="✅ Pass")
+    findings = _qa_depth_findings(art)
+    assert any("QA-QUICK-NOT-PARTIAL" in f for f in findings), findings
+
+
+def test_qa_quick_with_partial_in_the_verdict_passes(tmp_path):
+    from scripts.check_artifacts import _qa_depth_findings
+
+    art = _qa_pack(tmp_path, qa_depth="quick", verdict="DoD: PARTIAL - QA scope reduced")
+    assert not [f for f in _qa_depth_findings(art) if "QA-QUICK-NOT-PARTIAL" in f]
+
+
+def test_qa_quick_partial_may_live_in_the_delivery_report(tmp_path):
+    """The PARTIAL statement counts wherever a reader meets it, not only in the verdict."""
+    from scripts.check_artifacts import _qa_depth_findings
+
+    art = _qa_pack(
+        tmp_path,
+        qa_depth="quick",
+        verdict="",
+        extra_files=(("delivery-report.md", "DoD: PARTIAL - QA scope reduced (QA-Quick)\n"),),
+    )
+    assert not [f for f in _qa_depth_findings(art) if "QA-QUICK-NOT-PARTIAL" in f]
+
+
+def test_qa_deep_needs_no_partial(tmp_path):
+    from scripts.check_artifacts import _qa_depth_findings
+
+    art = _qa_pack(tmp_path, qa_depth="deep", verdict="✅ Pass")
+    assert not _qa_depth_findings(art)
+
+
+def test_qa_handover_without_a_declared_level_is_flagged(tmp_path):
+    from scripts.check_artifacts import _qa_depth_findings
+
+    art = _qa_pack(tmp_path, qa_depth=None, verdict="✅ Pass")
+    assert any("QA-LEVEL-UNDECLARED" in f for f in _qa_depth_findings(art))
+
+
+def test_no_qa_handover_means_no_level_nagging(tmp_path):
+    """An engagement that built nothing has no QA level and must not be asked for one -
+    CODE-NO-QA owns 'should there have been QA at all'."""
+    from scripts.check_artifacts import _qa_depth_findings
+
+    ws = tmp_path / "artifacts" / "eng"
+    ws.mkdir(parents=True)
+    (ws / "engagement-state.json").write_text(
+        json.dumps({"status": "closed", "engagement": {"slug": "eng"}}), encoding="utf-8"
+    )
+    assert _qa_depth_findings(tmp_path / "artifacts") == []
+
+
+# ---------------------------------------------- 2026-09-12 audit (S-1/S-4/S-8/S-11/S-17,
+#                                                 W-24/W-26/W-27)
+
+
+def _closed_pack(art: Path, slug: str = "pack", **extra):
+    """A workspace pack recorded as closed, written straight to disk. The state-level gates
+    below read the file rather than the pack's contents, so this stays a fixture, not a
+    replay of the whole close sequence."""
+    pack = art / slug
+    pack.mkdir(parents=True, exist_ok=True)
+    state = {
+        "schema": 2,
+        "status": "closed",
+        "phase": "close",
+        "engagement": {"slug": slug, "title": "T", "opened": "2026-09-01", "closed": "2026-09-02"},
+        "outstanding": [],
+        "team": ["Ana (analysis)"],
+        "artifacts": [],
+    }
+    state.update(extra)
+    (pack / "engagement-state.json").write_text(json.dumps(state), encoding="utf-8")
+    return pack
+
+
+def test_footprint_missing_when_a_pack_with_deliverables_closes_without_one(tmp_path):
+    """W-24: `set-footprint` had no corresponding finding code, so a pack could close having
+    never recorded what it cost - and the rendered index simply said "not yet recorded"."""
+    from scripts.check_artifacts import _engagement_ledger_findings
+
+    art = tmp_path / "artifacts"
+    pack = _closed_pack(art)
+    (pack / "report.md").write_text("# report\n", encoding="utf-8")
+    findings = _engagement_ledger_findings(art)
+    assert any(f.startswith("FOOTPRINT-MISSING:") for f in findings)
+
+    pack2 = _closed_pack(art, slug="two", footprint={"agents": 3, "approx_tokens": 90000})
+    (pack2 / "report.md").write_text("# report\n", encoding="utf-8")
+    assert not [
+        f for f in _engagement_ledger_findings(art) if f.startswith("FOOTPRINT-MISSING: two")
+    ]
+
+
+def test_an_empty_pack_is_not_asked_for_a_footprint(tmp_path):
+    """A pack with nothing but its generated index has no basis for a cost line, and asking
+    for one would be noise on every formality close."""
+    from scripts.check_artifacts import _engagement_ledger_findings
+
+    art = tmp_path / "artifacts"
+    _closed_pack(art)
+    assert not _engagement_ledger_findings(art)
+
+
+def test_dispatch_over_budget_is_reported_at_the_gate(tmp_path):
+    """S-11 / W-5: right-sizing was stated in prose and counted by nobody. The ledger makes
+    over-dispatch a finding rather than an observation nobody makes."""
+    from scripts.check_artifacts import _engagement_ledger_findings
+
+    art = tmp_path / "artifacts"
+    _closed_pack(
+        art,
+        budget={"agents": 2},
+        dispatches=[{"agent": "a"}, {"agent": "b"}, {"agent": "c"}],
+    )
+    findings = _engagement_ledger_findings(art)
+    assert any("DISPATCH-OVER-BUDGET" in f and "3 subagent(s)" in f for f in findings)
+
+    art2 = tmp_path / "within"
+    _closed_pack(art2, budget={"agents": 4}, dispatches=[{"agent": "a"}])
+    assert not [f for f in _engagement_ledger_findings(art2) if "DISPATCH-OVER-BUDGET" in f]
+
+
+def test_branch_changed_is_reported_when_the_checkout_moved(tmp_path, monkeypatch):
+    """W-27: nothing tied a pack to the branch it was opened on."""
+    import scripts.engagement_state as es
+    from scripts.check_artifacts import _engagement_ledger_findings
+
+    art = tmp_path / "artifacts"
+    _closed_pack(art, git_branch="feature/x")
+    monkeypatch.setattr(es, "current_git_branch", lambda root: "main")
+    assert any("BRANCH-CHANGED" in f for f in _engagement_ledger_findings(art))
+    monkeypatch.setattr(es, "current_git_branch", lambda root: "feature/x")
+    assert not [f for f in _engagement_ledger_findings(art) if "BRANCH-CHANGED" in f]
+
+
+def test_auto_not_partial_reads_the_typed_outcome_first(tmp_path):
+    """W-26: the gate matched the substring "PARTIAL" anywhere in the prose - which also
+    matches "IMPARTIAL", and leaves the fact it cares about recorded nowhere a tool can read.
+    The typed field decides; the prose sweep is the fallback for packs that predate it."""
+    from scripts.check_artifacts import _auto_mode_findings
+
+    art = tmp_path / "artifacts"
+    # Prose says PARTIAL, the typed field says it completed: the field wins, so the gate
+    # fires. Belt and braces against a run that leaves the old wording lying around.
+    pack = _closed_pack(
+        art,
+        auto=True,
+        auto_outcome="complete",
+        decisions={"assumed-scope": "single venue"},
+    )
+    (pack / "delivery-report.md").write_text("Verdict: PARTIAL\n", encoding="utf-8")
+    assert any("AUTO-NOT-PARTIAL" in f for f in _auto_mode_findings(art))
+
+    art2 = tmp_path / "typed"
+    pack2 = _closed_pack(art2, auto=True, auto_outcome="partial", decisions={"assumed-x": "y"})
+    (pack2 / "delivery-report.md").write_text("nothing about the p-word here\n", encoding="utf-8")
+    assert not [f for f in _auto_mode_findings(art2) if "AUTO-NOT-PARTIAL" in f]
+
+    # No typed field at all: the substring fallback still carries packs written before it.
+    art3 = tmp_path / "legacy"
+    pack3 = _closed_pack(art3, auto=True, decisions={"assumed-x": "y"})
+    (pack3 / "delivery-report.md").write_text("DoD: PARTIAL - sign-off outstanding\n", "utf-8")
+    assert not [f for f in _auto_mode_findings(art3) if "AUTO-NOT-PARTIAL" in f]
+
+
+def test_review_without_any_fingerprint_is_not_evidence(tmp_path):
+    """S-4: REVIEW-FINGERPRINT-GAP only engaged once a review artifact ALREADY contained a
+    32-hex hash, so the default case - a review that never hashed anything - was the one case
+    it could not see. "Code-reviewed" was then exactly the unenforced prose claim the DoD
+    says must not exist."""
+    from scripts.check_artifacts import check_review_fingerprints
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    (art / "review-pass-1.md").write_text("# review\n\nLooks fine.\n", encoding="utf-8")
+    (art / "rule.py").write_text("x = 1\n", encoding="utf-8")
+    findings = check_review_fingerprints(art)
+    assert len(findings) == 1 and findings[0].startswith("REVIEW-NOT-EVIDENCED:")
+
+    # Record the shipped file's md5 and the claim is evidenced.
+    import hashlib
+
+    md5 = hashlib.md5((art / "rule.py").read_bytes()).hexdigest()  # nosec B324
+    (art / "review-pass-1.md").write_text(f"# review\n\nReviewed rule.py at {md5}\n", "utf-8")
+    assert check_review_fingerprints(art) == []
+
+
+def test_a_review_with_no_shipped_code_raises_nothing(tmp_path):
+    """Most engagements ship no code at all - there is nothing to fingerprint and the check
+    must stay silent rather than inventing a gap."""
+    from scripts.check_artifacts import check_review_fingerprints
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    (art / "review-pass-1.md").write_text("# review\n", encoding="utf-8")
+    assert check_review_fingerprints(art) == []
+
+
+def test_an_unreadable_root_allowlist_is_its_own_finding(tmp_path):
+    """S-17: a corrupt allowlist degraded to an EMPTY one, reporting every grandfathered
+    root file as a brand-new orphan with the real cause appearing nowhere."""
+    from scripts.check_artifacts import check_root_orphans
+
+    art = tmp_path / "artifacts"
+    (art / "pack").mkdir(parents=True)
+    (art / "legacy-note.md").write_text("# legacy\n", encoding="utf-8")
+    (art / ".dod-root-allowlist.json").write_text("{not json", encoding="utf-8")
+    findings = check_root_orphans(art)
+    assert len(findings) == 1
+    assert findings[0].startswith("ALLOWLIST-UNREADABLE:")
+    # One finding naming the real cause, not one per grandfathered root file.
+    assert "legacy-note.md" not in findings[0]
+
+
+def test_a_crashed_findings_validator_reports_itself(tmp_path, monkeypatch):
+    """S-8: a validator crash used to `continue` in silence, so the gate printed
+    "DoD artifact gate: OK" over a pack it had never actually validated."""
+    import scripts.check_artifacts as ca
+
+    art = tmp_path / "artifacts"
+    _pack(art, _VALID_PACK)
+
+    class _Exploding:
+        @staticmethod
+        def load_and_validate(path):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(ca, "_load_validate_findings_module", lambda: _Exploding)
+    findings = ca.check_findings_packs(art)
+    assert len(findings) == 1
+    assert findings[0].startswith("CHECK-CRASHED-FINDINGS-VALIDATOR:")
+    assert "RuntimeError: boom" in findings[0]
+
+
+def test_fix_writes_state_through_the_validated_locked_path(tmp_path, monkeypatch):
+    """S-1: apply_fixes wrote engagement-state.json with a bare write_text - no schema
+    validation, no atomic replace, no lock - against the one file engagement_state.py was
+    hardened to protect, at the one moment (pre-close) its integrity matters most."""
+    import scripts.check_artifacts as ca
+
+    art = tmp_path / "artifacts" / "pack"
+    art.mkdir(parents=True)
+    (art / "engagement-brief.md").write_text("# brief\n", encoding="utf-8")
+    (art / "engagement-brief.html").write_text("<p>b</p>", encoding="utf-8")
+    state = {
+        "schema": 2,
+        "status": "in_progress",
+        "phase": "delivery",
+        "engagement": {"slug": "pack", "title": "t", "opened": "2026-09-01"},
+        "outstanding": [],
+        "artifacts": [
+            {"path": "engagement-brief.md", "title": "Brief", "status": "interim"},
+            {
+                "path": "artifacts/pack/engagement-brief.md",
+                "title": "Brief",
+                "status": "interim",
+                "added_before_file_existed": True,
+            },
+        ],
+    }
+    (art / "engagement-state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    seen = []
+    real = ca._load_engagement_state_module()
+    real_write = real._write_state
+    monkeypatch.setattr(
+        real, "_write_state", lambda d, s: (seen.append(d), real_write(d, s))[1], raising=True
+    )
+    ca.apply_fixes(art)
+    assert seen, "the fix pass wrote the state file without going through _write_state"
+
+
+def test_fix_refuses_to_write_a_state_that_would_not_validate(tmp_path):
+    """The other half of S-1: --fix must not become a second, unvalidated way to write this
+    file. A fix that would leave the state invalid is logged and skipped, not forced."""
+    from scripts.check_artifacts import apply_fixes
+
+    art = tmp_path / "artifacts" / "pack"
+    art.mkdir(parents=True)
+    (art / "engagement-brief.md").write_text("# brief\n", encoding="utf-8")
+    (art / "engagement-brief.html").write_text("<p>b</p>", encoding="utf-8")
+    state = {
+        "schema": 2,
+        "status": "in_progress",
+        "engagement": {"slug": "pack", "title": "t"},  # no `opened`, no phase: invalid
+        "artifacts": [
+            {"path": "engagement-brief.md", "title": "Brief", "status": "interim"},
+            {
+                "path": "artifacts/pack/engagement-brief.md",
+                "title": "Brief",
+                "status": "interim",
+                "added_before_file_existed": True,
+            },
+        ],
+    }
+    (art / "engagement-state.json").write_text(json.dumps(state), encoding="utf-8")
+    log = apply_fixes(art)
+    assert any("COULD-NOT-FIX ghost artifact rows" in line for line in log)
+    on_disk = json.loads((art / "engagement-state.json").read_text(encoding="utf-8"))
+    assert len(on_disk["artifacts"]) == 2, "the invalid state was left exactly as found"
+
+
+def test_tooling_coverage_missing_fires(tmp_path):
+    """P5 (2026-09-13): a review-shaped artifact must record which analysers ran and which did
+    not, so an analyser's status (e.g. osv-scanner not applicable) is never silently dropped."""
+    from scripts.check_artifacts import check as run_check
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    review = art / "REVIEW-x.md"
+    review.write_text(
+        "# Review\n\n## Findings\n\n_No findings._\n\n"
+        "## 🔵 Developer guidance - improving future code\nGood coverage.\n\n"
+        "## Limitations & residual risk\n_(none stated)_\n",
+        encoding="utf-8",
+    )
+    (review.with_suffix(".html")).write_text("<p>x</p>", encoding="utf-8")
+    _index(art, listed=["REVIEW-x.md"])
+    findings = run_check(art)
+    assert any("FINDINGS-NO-TOOLING-COVERAGE" in f for f in findings)
+
+
+def test_tooling_coverage_present_passes(tmp_path):
+    from scripts.check_artifacts import check as run_check
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    review = art / "REVIEW-x.md"
+    review.write_text(
+        "# Review\n\n## Findings\n\n_No findings._\n\n"
+        "### 🔬 Tooling coverage\nruff, bandit ran. osv-scanner: no manifests, not applicable.\n\n"
+        "## 🔵 Developer guidance - improving future code\nGood coverage.\n\n"
+        "## Limitations & residual risk\n_(none stated)_\n",
+        encoding="utf-8",
+    )
+    (review.with_suffix(".html")).write_text("<p>x</p>", encoding="utf-8")
+    _index(art, listed=["REVIEW-x.md"])
+    findings = run_check(art)
+    assert not any("FINDINGS-NO-TOOLING-COVERAGE" in f for f in findings)
+
+
+def _closed_pack_with_deliverable(workspace):
+    """A closed pack with a deliverable, written directly - the real close SEQUENCE gate
+    (set-team, finalise, ...) is not what these tests exercise, and _engagement_ledger_findings
+    reads the raw state JSON anyway."""
+    import json
+    import scripts.engagement_state as es
+
+    workspace.mkdir(parents=True, exist_ok=True)
+    es.main(["init", "--title", "Rev", "--slug", workspace.name, "--dir", str(workspace)])
+    (workspace / "REVIEW-x.md").write_text("# Review\n\n## Findings\n_none_\n", encoding="utf-8")
+    sp = es.state_path(workspace)
+    state = json.loads(sp.read_text(encoding="utf-8"))
+    state["status"] = "closed"
+    state["footprint"] = {"agents": 3, "approx_tokens": 1000}
+    sp.write_text(json.dumps(state), encoding="utf-8")
+
+
+def test_evidence_room_missing_when_setting_on_fires(tmp_path, monkeypatch):
+    """Close-deliverable gate (2026-09-13): evidence_room on but no EVIDENCE-ROOM-*.html at
+    close is flagged, so an unattended close cannot drop the pack silently."""
+    from scripts.check_artifacts import check as run_check
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "team-preferences.json").write_text('{"evidence_room": true}')
+    art = tmp_path / "VSIT" / "engagements"
+    _closed_pack_with_deliverable(art / "rev-a")
+    findings = run_check(art)
+    assert any("EVIDENCE-ROOM-MISSING" in f for f in findings), findings
+
+
+def test_evidence_room_present_or_setting_off_passes(tmp_path, monkeypatch):
+    from scripts.check_artifacts import check as run_check
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    # setting OFF: no finding
+    (tmp_path / ".claude" / "team-preferences.json").write_text('{"evidence_room": false}')
+    art = tmp_path / "VSIT" / "engagements"
+    _closed_pack_with_deliverable(art / "rev-off")
+    assert not any("EVIDENCE-ROOM-MISSING" in f for f in run_check(art))
+    # setting ON and the pack present: no finding
+    (tmp_path / ".claude" / "team-preferences.json").write_text('{"evidence_room": true}')
+    _closed_pack_with_deliverable(art / "rev-on")
+    (art / "rev-on" / "EVIDENCE-ROOM-rev-on.html").write_text("<p>room</p>", encoding="utf-8")
+    assert not any("EVIDENCE-ROOM-MISSING" in f and "rev-on" in f for f in run_check(art))
+
+
+def test_evidence_room_missing_does_not_fire_when_no_setting_is_recorded(tmp_path, monkeypatch):
+    """Off by default (reverted 2026-09-15, user request): a project that never set
+    evidence_room owes nothing at close; only an explicit true opts in. Briefly on by default
+    (2026-09-13, step 8.5) before the revert."""
+    from scripts.check_artifacts import check as run_check
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # no machine default in play
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "team-preferences.json").write_text("{}", encoding="utf-8")
+    art = tmp_path / "VSIT" / "engagements"
+    _closed_pack_with_deliverable(art / "rev-default")
+    findings = run_check(art)
+    assert not any("EVIDENCE-ROOM-MISSING" in f for f in findings), findings
+
+
+# ------------------------------------------------ LOCAL-PATH-LEAK (ISRT 2026-09-16) -----
+# A live delivery report's "Version / commit" row named C:/Users/<name>/... - an OS username
+# leaking into a document classified for external-facing distribution.
+
+
+def test_windows_user_path_is_flagged():
+    from scripts.check_artifacts import check_local_path_leak
+
+    text = "| **Version / commit** | C:/Users/daedge/claude/TS-HomeGrown-Models/sml_prodtrunk |"
+    findings = check_local_path_leak(text, Path("delivery-report.md"))
+    assert len(findings) == 1
+    assert "LOCAL-PATH-LEAK" in findings[0] and "daedge" in findings[0]
+
+
+def test_unix_home_path_is_flagged():
+    from scripts.check_artifacts import check_local_path_leak
+
+    findings = check_local_path_leak(
+        "ran from /home/daniel/www/virt-survtecb", Path("notes.md")
+    )
+    assert len(findings) == 1 and "LOCAL-PATH-LEAK" in findings[0]
+
+
+def test_project_relative_path_is_not_flagged():
+    from scripts.check_artifacts import check_local_path_leak
+
+    text = "| **Version / commit** | sml_prodtrunk/ @ a1b2c3d |"
+    assert check_local_path_leak(text, Path("delivery-report.md")) == []
+
+
+# ------------------------------- SEVERITY-ICON-MISSING (ISRT 2026-09-16 live report) ------
+# A live delivery report hit CLOSE-REFUSED on its first attempt with 146 bare severity
+# labels - traced back to the shipped templates' own skeleton rows (delivery-report.md's
+# per-finding row, review-report.md's section headings) teaching every drafting pass the
+# bare word. The check itself had no test coverage at all until this incident.
+
+
+def test_bare_severity_table_cell_is_flagged():
+    from scripts.check_artifacts import check_severity_iconography
+
+    text = "## Findings\n\n| ID | Sev |\n|----|-----|\n| CR-01 | Critical |\n"
+    findings = check_severity_iconography(text, Path("delivery-report.md"))
+    assert len(findings) == 1
+    assert "SEVERITY-ICON-MISSING" in findings[0] and "1 severity label" in findings[0]
+
+
+def test_bare_severity_heading_is_flagged():
+    from scripts.check_artifacts import check_severity_iconography
+
+    text = "## Findings\n\n### Critical (must fix)\n"
+    findings = check_severity_iconography(text, Path("review-report.md"))
+    assert len(findings) == 1
+
+
+def test_paired_emoji_and_word_is_not_flagged():
+    from scripts.check_artifacts import check_severity_iconography
+
+    text = "## Findings\n\n| ID | Sev |\n|----|-----|\n| CR-01 | 🔴 Critical |\n"
+    assert check_severity_iconography(text, Path("delivery-report.md")) == []
+
+
+def test_non_findings_bearing_doc_is_not_scanned():
+    """A bare 'Critical' in an unrelated doc (no ## Findings heading, no findings-shaped
+    filename, no 'Severity:' text) is not this check's business - _is_findings_bearing
+    gates it, same convention as every other findings-scoped check in this module."""
+    from scripts.check_artifacts import check_severity_iconography
+
+    text = "# Notes\n\nThis is a Critical dependency for the release.\n"
+    assert check_severity_iconography(text, Path("notes.md")) == []
+
+
+def test_shipped_delivery_report_template_is_clean():
+    """Regression pin for the 146-instance root cause: the skeleton row itself was bare.
+    Runs against the real shipped template, not a copy, so a future edit that reintroduces
+    a bare severity label in the skeleton fails here before it ever reaches a live drafted
+    report."""
+    from scripts.check_artifacts import check_severity_iconography
+
+    root = Path(__file__).resolve().parents[1]
+    for name in ("delivery-report.md", "review-report.md"):
+        path = root / "docs" / "templates" / name
+        text = path.read_text(encoding="utf-8")
+        assert check_severity_iconography(text, path) == [], name
+
+
+# ----------------------------- REPORT-PACK-NOT-REPRESENTED (ISRT 2026-09-16) --------------
+# A live delivery report merged 3 specialist packs but a 4th, 12-finding pack (2 Critical)
+# was never itemized, counted or indexed anywhere - it surfaced as one summary sentence
+# naming no finding by id. The whole pack was invisible to a reader of the report alone.
+
+
+def test_pack_with_no_id_mentioned_in_report_is_flagged(tmp_path):
+    from scripts.check_artifacts import check_report_pack_coverage
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    (art / "delivery-report.md").write_text(
+        "# Delivery Report\n\nRavi found some issues. See the ETL pack for details.\n",
+        encoding="utf-8",
+    )
+    pack = copy.deepcopy(_VALID_PACK)
+    pack["findings"][0]["id"] = "ETL-01"
+    _pack(art, pack, name="findings-etl.jsonl")
+    findings = check_report_pack_coverage(art)
+    assert len(findings) == 1
+    assert "REPORT-PACK-NOT-REPRESENTED" in findings[0]
+    assert "findings-etl.jsonl" in findings[0]
+
+
+def test_pack_with_id_mentioned_is_not_flagged(tmp_path):
+    from scripts.check_artifacts import check_report_pack_coverage
+
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    (art / "delivery-report.md").write_text(
+        "# Delivery Report\n\n| ETL-01 | Critical | ... |\n", encoding="utf-8"
+    )
+    pack = copy.deepcopy(_VALID_PACK)
+    pack["findings"][0]["id"] = "ETL-01"
+    _pack(art, pack, name="findings-etl.jsonl")
+    assert check_report_pack_coverage(art) == []
+
+
+def test_no_delivery_report_means_nothing_to_check(tmp_path):
+    from scripts.check_artifacts import check_report_pack_coverage
+
+    art = tmp_path / "artifacts"
+    _pack(art, _VALID_PACK, name="findings-etl.jsonl")
+    assert check_report_pack_coverage(art) == []

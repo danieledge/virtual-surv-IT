@@ -1,0 +1,554 @@
+{
+  "notes": "Prompt-surface baselines. tokens = utf8_bytes/4 (estimate). loads_per_engagement is a typical-engagement multiplier used for ranking in --report, refined by eval-transcript data (plan Phase 0 Track D). Maintained by tests/test_prompt_budget.py --pin; see its docstring.",
+  "growth_tolerance": 0.15,
+  "extra_tracked": [
+    "docs/DEFINITION-OF-DONE.md",
+    "docs/WAYS-OF-WORKING.md",
+    "docs/agent-design.md",
+    "docs/code-review-method.md",
+    "docs/coding-standards.md",
+    "docs/review/agent-router.md",
+    "docs/review/false-positive-rules.md",
+    "docs/review/gold-findings.md",
+    "docs/review/lenses/architecture.md",
+    "docs/review/lenses/bugs.md",
+    "docs/review/lenses/language-bash.md",
+    "docs/review/lenses/language-java.md",
+    "docs/review/lenses/language-powershell.md",
+    "docs/review/lenses/language-python.md",
+    "docs/review/lenses/language-scala.md",
+    "docs/review/lenses/language-sql.md",
+    "docs/review/lenses/language-typescript.md",
+    "docs/review/lenses/security.md",
+    "docs/review/output-format.md",
+    "docs/scope-and-stack.md",
+    "docs/sme/comms-surveillance.md",
+    "docs/sme/tm-monitoring.md",
+    "docs/sme/trade-surveillance.md"
+  ],
+  "tier_budgets": {
+    "ALWAYS_LOADED": 3500,
+    "OPEN_TIME": 21100,
+    "ROUTE_TIME": 55600,
+    "AGENT_TIME": 25300,
+    "DEFERRED": null
+  },
+  "files": {
+    ".claude/agents/business-analyst.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1115
+    },
+    ".claude/agents/code-reviewer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 4931
+    },
+    ".claude/agents/compliance-reviewer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2746
+    },
+    ".claude/agents/data-analyst.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1076
+    },
+    ".claude/agents/data-quality-reviewer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1485
+    },
+    ".claude/agents/ml-engineer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1072
+    },
+    ".claude/agents/model-validator.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1587
+    },
+    ".claude/agents/performance-reviewer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2785
+    },
+    ".claude/agents/platform-engineer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1005
+    },
+    ".claude/agents/qa-engineer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1692
+    },
+    ".claude/agents/review-scorer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 2.0,
+      "baseline_tokens": 1358
+    },
+    ".claude/agents/rules-developer.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 677
+    },
+    ".claude/agents/tuning-analyst.md": {
+      "tier": "AGENT_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1427
+    },
+    ".claude/skills/.shared/engage-open.md": {
+      "tier": "OPEN_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 4196
+    },
+    ".claude/skills/.shared/engagement-bookends.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1820
+    },
+    ".claude/skills/.shared/run-mode.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1218
+    },
+    ".claude/skills/.shared/workflow-dispatch.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3278
+    },
+    ".claude/skills/analyse-data/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1039
+    },
+    ".claude/skills/assess-coverage/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1026
+    },
+    ".claude/skills/audit-review/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2641
+    },
+    ".claude/skills/beta-assess-quantexa/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1759
+    },
+    ".claude/skills/beta-assess-quantexa/references/quantexa-kb.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2179
+    },
+    ".claude/skills/brd-to-fsd/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 501
+    },
+    ".claude/skills/build-solution/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1920
+    },
+    ".claude/skills/build/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 406
+    },
+    ".claude/skills/dashboard/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 876
+    },
+    ".claude/skills/deep-review/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 5452
+    },
+    ".claude/skills/deep-review/references/quick.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 696
+    },
+    ".claude/skills/demo/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2297
+    },
+    ".claude/skills/detection-health/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 454
+    },
+    ".claude/skills/elicit-requirements/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 759
+    },
+    ".claude/skills/engage-light/SKILL.md": {
+      "tier": "OPEN_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2103
+    },
+    ".claude/skills/engage/SKILL.md": {
+      "tier": "OPEN_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 7705
+    },
+    ".claude/skills/engage/references/artifact-menu.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 413
+    },
+    ".claude/skills/engage/references/auto-mode.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2527
+    },
+    ".claude/skills/engage/references/budget-pacing.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 401
+    },
+    ".claude/skills/engage/references/close-checklist.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3835
+    },
+    ".claude/skills/engage/references/extensions.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 671
+    },
+    ".claude/skills/engage/references/integrations.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3159
+    },
+    ".claude/skills/engage/references/launcher-flags.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2202
+    },
+    ".claude/skills/engage/references/probe-bootstrap.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1290
+    },
+    ".claude/skills/engage/references/probe-contract.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3883
+    },
+    ".claude/skills/engage/references/resume-menu.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 566
+    },
+    ".claude/skills/engage/references/review-menu.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2319
+    },
+    ".claude/skills/engage/references/safety-gates.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1881
+    },
+    ".claude/skills/engage/references/target-menu.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 836
+    },
+    ".claude/skills/handover/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1595
+    },
+    ".claude/skills/map-codebase/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2067
+    },
+    ".claude/skills/meet-the-team/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1121
+    },
+    ".claude/skills/new-scenario/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1242
+    },
+    ".claude/skills/performance-review/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2627
+    },
+    ".claude/skills/preferences/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1851
+    },
+    ".claude/skills/prepare-data/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1458
+    },
+    ".claude/skills/reg-change-impact/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 672
+    },
+    ".claude/skills/remediate/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1119
+    },
+    ".claude/skills/requirements/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 539
+    },
+    ".claude/skills/review/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 874
+    },
+    ".claude/skills/run-evals/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1216
+    },
+    ".claude/skills/security-audit/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2876
+    },
+    ".claude/skills/status-email/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1433
+    },
+    ".claude/skills/team/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 449
+    },
+    ".claude/skills/tune-thresholds/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1032
+    },
+    ".claude/skills/validate-tm-model/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 920
+    },
+    ".claude/skills/why-no-alert/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1332
+    },
+    ".claude/skills/write-brd/SKILL.md": {
+      "tier": "ROUTE_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 606
+    },
+    "CLAUDE.md": {
+      "tier": "ALWAYS_LOADED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3117
+    },
+    "docs/DEFINITION-OF-DONE.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 8303
+    },
+    "docs/WAYS-OF-WORKING.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 4016
+    },
+    "docs/agent-design.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 6482
+    },
+    "docs/code-review-method.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3737
+    },
+    "docs/coding-standards.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 958
+    },
+    "docs/operating-guide.d/artifacts-lifecycle.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 3842
+    },
+    "docs/operating-guide.d/command-index.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1047
+    },
+    "docs/operating-guide.d/delivery-standards.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1305
+    },
+    "docs/operating-guide.d/run-mode-detail.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1364
+    },
+    "docs/operating-guide.d/untrusted-content.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1020
+    },
+    "docs/review/agent-router.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 2113
+    },
+    "docs/review/false-positive-rules.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 350
+    },
+    "docs/review/gold-findings.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1148
+    },
+    "docs/review/lenses/architecture.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 329
+    },
+    "docs/review/lenses/bugs.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 645
+    },
+    "docs/review/lenses/language-bash.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 858
+    },
+    "docs/review/lenses/language-java.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 785
+    },
+    "docs/review/lenses/language-powershell.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 863
+    },
+    "docs/review/lenses/language-python.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 406
+    },
+    "docs/review/lenses/language-scala.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 761
+    },
+    "docs/review/lenses/language-sql.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 576
+    },
+    "docs/review/lenses/language-typescript.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 316
+    },
+    "docs/review/lenses/security.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 443
+    },
+    "docs/review/output-format.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 4506
+    },
+    "docs/scope-and-stack.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 1014
+    },
+    "docs/sme/comms-surveillance.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 620
+    },
+    "docs/sme/tm-monitoring.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 683
+    },
+    "docs/sme/trade-surveillance.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 705
+    },
+    "docs/team-operating-guide-orchestration.md": {
+      "tier": "DEFERRED",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 6842
+    },
+    "docs/team-operating-guide.md": {
+      "tier": "OPEN_TIME",
+      "loads_per_engagement": 1.0,
+      "baseline_tokens": 5109
+    }
+  },
+  "aggregates": {
+    "notes": "Whole-load ceilings (2026-09-13 framework review, step 4.10): the bytes a session has read before the user's first word (turn0_engage) and after the normal read triggers of a typical engagement (engaged_typical). growth_tolerance here is 0.05: these move DOWN by design (plan step 4.4) and never drift up unnoticed. Re-pinned by --pin.",
+    "growth_tolerance": 0.05,
+    "turn0_engage": {
+      "files": [
+        "CLAUDE.md",
+        ".claude/skills/engage/SKILL.md",
+        ".claude/skills/.shared/engage-open.md",
+        "docs/team-operating-guide.md"
+      ],
+      "baseline_bytes": 80505
+    },
+    "engaged_typical": {
+      "files": [
+        "CLAUDE.md",
+        ".claude/skills/engage/SKILL.md",
+        ".claude/skills/.shared/engage-open.md",
+        "docs/team-operating-guide.md",
+        "docs/team-operating-guide-orchestration.md",
+        ".claude/skills/.shared/engagement-bookends.md",
+        ".claude/skills/.shared/run-mode.md",
+        "docs/operating-guide.d/artifacts-lifecycle.md",
+        "docs/operating-guide.d/command-index.md",
+        "docs/operating-guide.d/delivery-standards.md",
+        "docs/operating-guide.d/run-mode-detail.md",
+        "docs/operating-guide.d/untrusted-content.md",
+        ".claude/skills/engage/references/review-menu.md",
+        ".claude/skills/engage/references/safety-gates.md",
+        ".claude/skills/engage/references/close-checklist.md",
+        ".claude/skills/engage/references/artifact-menu.md",
+        ".claude/skills/engage/references/target-menu.md",
+        ".claude/skills/engage/references/resume-menu.md"
+      ],
+      "baseline_bytes": 193717
+    }
+  }
+}

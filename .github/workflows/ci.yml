@@ -2,13 +2,37 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # dev included (2026-08-19 external audit P0): dev is the integration line and gets
+    # substantial direct pushes - eleven landed on 2026-08-18 with no CI behind them.
+    branches: [main, dev]
   pull_request:
+  # T-7 (2026-09-12 test-quality audit): evals spend real tokens and are partly
+  # non-deterministic (LLM judge) - never a merge gate, human-triggered only. See the
+  # `eval` job below, which runs ONLY on this trigger, never on push/PR.
+  workflow_dispatch:
+    inputs:
+      case:
+        description: "evals/cases/<id> to run live (default: the cheapest /engage-light case)"
+        required: false
+        default: process-light-engagement
+
+# Least-privilege token for every job (2026-08-19 audit): nothing here writes to the repo.
+permissions:
+  contents: read
+
+# A superseded push/PR run stops paying for itself.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: Tests (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    # 60, not 30: the Windows leg runs the suite in about 29 minutes with no single test
+    # over five seconds - 3,700 tests at Windows process-spawn cost - and was cancelled
+    # at the old limit three runs in a row on 2026-09-12. Linux finishes in about six.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -18,66 +42,192 @@ jobs:
             python: "3.10"
           - os: ubuntu-latest
             python: "3.12"
+            coverage: true
           # Windows leg: the guards + launcher have Windows-specific paths (py launcher,
           # backslash separators); several past regressions were Windows-only.
           - os: windows-latest
             python: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -r requirements-dev.txt
-      - run: pytest
+      # The hash-pinned lock is resolved on one interpreter and platform (its header names
+      # them: python 3.12 on linux); pip's --require-hashes refuses a wheel outside that set,
+      # and a Windows-only dependency the resolver never met is not in it at all. So the leg
+      # that matches the lock installs from it with hashes, and the other legs install the
+      # plain requirements (2026-09-14, after seven red runs since aec58ae).
+      - name: Install dev requirements (hash-verified lock on the leg it was resolved for)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: pip install --require-hashes -r requirements-dev.lock
+      - name: Install dev requirements (plain, on legs the lock was not resolved for)
+        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python == '3.12') }}
+        run: pip install -r requirements-dev.txt
+      # Coverage measurement (T-9, 2026-09-12 test-quality audit): the ubuntu py3.12 leg
+      # only, so the same numbers aren't uploaded three times over. No threshold gate yet -
+      # this turns "which modules are referenced by a test file" (a static, this-audit-style
+      # grep) into "which lines actually executed", nothing more.
+      # --durations: the Windows leg took 29 minutes on 2026-09-12 and tripped the job
+      # limit; the slowest tests have to be visible in the log before they can be fixed.
+      - name: pytest
+        if: ${{ !matrix.coverage }}
+        run: pytest --durations=25
+      - name: pytest (with coverage)
+        if: ${{ matrix.coverage }}
+        run: >
+          pytest --durations=25
+          --cov=scripts --cov=.claude/hooks
+          --cov-report=xml --cov-report=term-missing:skip-covered
+      - name: Upload coverage report
+        if: ${{ matrix.coverage && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 (SHA-pinned)
+        with:
+          name: coverage-xml
+          path: coverage.xml
       - name: Validate masking (safety + detection fidelity)
+        if: ${{ !cancelled() }}
         run: python -m scripts.validate_masking
       - name: Validate plugin manifest (declared agents/skills resolve)
+        if: ${{ !cancelled() }}
         run: python -m scripts.validate_manifest
       # Also enforced via pytest, but run explicitly so a broken reference reports itself
       # by name instead of surfacing as an assertion buried in the test output.
       - name: Validate internal references (docs/skills/agents cite paths that exist)
-        run: python -m scripts.validate_references
+        if: ${{ !cancelled() }}
+        run: python -m scripts.validate_references --orphans --strict-orphans
+      # 2026-09-13 (framework review, step 7.12): a browser's print-to-PDF resolves relative
+      # links against the author's local path; a tracked PDF must not carry those.
+      - name: Tracked PDFs carry no local-path links
+        if: ${{ !cancelled() }}
+        run: python scripts/check_pdf_links.py
+      # 2026-09-12: the validation steps and the smoke each report independently. Before this,
+      # a red reference check skipped the smoke on every dev run for two weeks, so the
+      # installer's status was simply unknown.
       - name: Install helper demo smoke (full flow, dry run, both OSes)
+        if: ${{ !cancelled() }}
         shell: bash
         run: python install_helper.py --demo < /dev/null
 
   lint:
     name: Lint & static analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
         with:
           python-version: "3.12"
       - name: Install analysers
         # Pinned so a new analyser release can't red an untouched repo (ruff format is version-sensitive).
-        run: pip install "ruff==0.15.20" "bandit>=1.7,<2"
+        run: pip install "ruff==0.15.20" "bandit>=1.7,<2" "mypy>=1.10"
       - name: ruff (lint)
-        run: ruff check scripts/ .claude/hooks/ rules/ tests/
+        run: ruff check scripts/ .claude/hooks/ rules/ tests/ install_helper.py
       - name: ruff (format check)
-        run: ruff format --check scripts/ .claude/hooks/ rules/ tests/
+        run: ruff format --check scripts/ .claude/hooks/ rules/ tests/ install_helper.py
       - name: bandit (security)
-        run: bandit -r scripts/ .claude/hooks/ -q
+        run: bandit -c pyproject.toml -r scripts/ .claude/hooks/ install_helper.py -q
       - name: shellcheck (Bash)
         run: shellcheck scripts/*.sh scripts/git-hooks/pre-commit scripts/git-hooks/pre-push .claude/hooks/run-guard.sh
+      # T-5 (2026-09-12 test-quality audit): mypy was configured (pyproject.toml
+      # [tool.mypy]) and listed in requirements-review.txt, but never actually run in CI -
+      # a gate implied by config that did not exist. Rather than switch it on repo-wide
+      # (most modules fail today; see docs/internal for the per-module count from the audit
+      # that added this), it runs on exactly the modules that currently pass, named
+      # explicitly, so the gate is real and green rather than silently skipping failures.
+      # Bringing in a new module: run it locally first
+      # (.venv/bin/python -m mypy --ignore-missing-imports <file>), fix or don't add it yet.
+      - name: mypy (currently-clean modules only)
+        # --follow-imports=silent: a listed module that imports an unlisted one (e.g.
+        # engagement_state.py, 17 errors today) must not fail on the import's errors -
+        # the list is the contract, and a module joins it when it is clean.
+        run: >
+          mypy --ignore-missing-imports --follow-imports=silent
+          scripts/brand_banner.py
+          scripts/dlp_guard.py
+          scripts/document_input_redirect.py
+          scripts/engage_probe.py
+          scripts/enumeration_redirect.py
+          scripts/findings_pack_io.py
+          scripts/find_plugin_root.py
+          scripts/fsutil.py
+          scripts/headless_run.py
+          scripts/installer_app.py
+          scripts/launcher_app.py
+          scripts/map_fingerprint.py
+          scripts/module_form_redirect.py
+          scripts/post_edit_lint.py
+          scripts/prompt_hook_dispatcher.py
+          scripts/questions.py
+          scripts/render_evidence_room.py
+          scripts/subagent_return_budget.py
+          scripts/tier_probe.py
+          scripts/tui_chrome.py
+          scripts/validate_references.py
+          scripts/vsit_paths.py
+          .claude/hooks/guard-findings-pack-write.py
+          .claude/hooks/guard-raw-data.py
 
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
         with:
           fetch-depth: 0
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2 (SHA-pinned)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dlp-terms:
+    name: No blocked terms committed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
+        with:
+          python-version: "3.12"
+      # The repo carries NEITHER the blocked terms NOR their digests: a digest of a short
+      # unsalted word is a confirmable fingerprint, and publishing one in a public repo is
+      # an oracle for the very words being suppressed. The list arrives as the
+      # DLP_BLOCKLIST secret (digests only, so even a mistake here cannot echo a term) and
+      # is written to a temp file the scanner reads via $DLP_BLOCKLIST.
+      #
+      # Secret via env:, never inline ${{ }} in run: - inline interpolation splices the
+      # value into the shell command line before the shell ever sees it.
+      - name: Blocked-term scan (employer / personal names / internal hosts)
+        env:
+          DLP_BLOCKLIST_CONTENT: ${{ secrets.DLP_BLOCKLIST }}
+          IS_FORK_PR: ${{ github.event.pull_request.head.repo.fork == true }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DLP_BLOCKLIST_CONTENT:-}" ]; then
+            # A fork PR genuinely cannot see repository secrets and the contributor has no
+            # way to fix that, so warn rather than block. Anywhere else a missing secret
+            # means the gate is not running, which must be loud: silently passing is how a
+            # data-loss control rots into decoration.
+            if [ "${IS_FORK_PR}" = "true" ]; then
+              echo "::warning::DLP_BLOCKLIST unavailable to fork PRs - blocked-term scan skipped."
+              echo "It runs on the branch build before anything can merge."
+              exit 0
+            fi
+            echo "::error::DLP_BLOCKLIST secret is not set - the blocked-term scan did not run."
+            echo "Add it under Settings > Secrets and variables > Actions."
+            echo "Value: the contents of your local .dlp-blocklist (digests only, never terms)."
+            exit 1
+          fi
+          f="$(mktemp)"; trap 'rm -f "$f"' EXIT
+          printf '%s\n' "$DLP_BLOCKLIST_CONTENT" > "$f"
+          DLP_BLOCKLIST="$f" python3 scripts/dlp_guard.py --all
 
   no-raw-data:
     name: No raw data committed
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
       - name: Fail if raw data files are present (CLAUDE.md §5)
         run: |
           # Cover the pipeline's own formats too: .jsonl is the ingest/masking format and
@@ -89,11 +239,143 @@ jobs:
           # same exception:
           #   - docs/review/gold-findings.jsonl - a documentation template ("example-review")
           #   - evals/results.jsonl             - eval run metrics (cost/duration/pass-fail)
-          if git ls-files '*.csv' '*.tsv' '*.parquet' '*.pcap' '*.jsonl' '*.xlsx' '*.xls' \
-              ':!docs/review/gold-findings.jsonl' ':!evals/results.jsonl' | grep -q .; then
+          #
+          # 2026-08-29: eval-case fixture packs join them. .gitignore lines 17-19 already
+          # declare `evals/cases/*/fixtures/**` committed-on-purpose golden inputs, but this
+          # gate was never told, so the two disagreed and CI had been red since the first
+          # such fixture landed. Scoped to that one directory shape rather than to .jsonl,
+          # keeping the "never by extension" rule intact - a stray .jsonl anywhere else,
+          # including elsewhere under evals/, still fails.
+          #
+          # One list, used twice: when the detect and report copies drifted apart the gate
+          # reported a different set from the one it failed on.
+          PATHSPEC=(
+            '*.csv' '*.tsv' '*.parquet' '*.pcap' '*.jsonl' '*.xlsx' '*.xls'
+            ':!docs/review/gold-findings.jsonl'
+            ':!evals/results.jsonl'
+            ':!evals/cases/*/fixtures/**'
+            ':!evals/golden-runs/**'
+            # 2026-09-14 (step 8.2): the shipped sample engagement's findings packs, a frozen
+            # record of one eval run on synthetic input; .gitignore un-ignores exactly this
+            # directory shape for the same reason.
+            ':!examples/engagements/*/data/**'
+          )
+          if git ls-files "${PATHSPEC[@]}" | grep -q .; then
             echo "::error::Raw data files committed. Use synthetic data only (CLAUDE.md §5)."
-            git ls-files '*.csv' '*.tsv' '*.parquet' '*.pcap' '*.jsonl' '*.xlsx' '*.xls' \
-                ':!docs/review/gold-findings.jsonl' ':!evals/results.jsonl'
+            git ls-files "${PATHSPEC[@]}"
             exit 1
           fi
           echo "OK - no raw data files tracked."
+
+  sbom:
+    name: SBOM (CycloneDX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
+        with:
+          python-version: "3.12"
+      # Step 7.3 (framework review 2026-09-13): what ships (vendor/) and what a developer
+      # installs (requirements-dev.lock), as a CycloneDX 1.5 document, no network.
+      - name: Generate the SBOM
+        run: python scripts/sbom.py --out sbom.json
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4 (SHA-pinned)
+        with:
+          name: sbom
+          path: sbom.json
+
+  eval-replay:
+    name: Golden-run replay (token-free)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
+        with:
+          python-version: "3.12"
+      - run: pip install --require-hashes -r requirements-dev.lock
+      # Step 5.1 (framework review 2026-09-13): every kept golden run under evals/golden-runs/
+      # is rescored with --replay - deterministic probes, tripwires and the scorer over the
+      # saved normalizer output, no model contacted - so a scorer or tripwire change that
+      # would flip a known-good run fails here, for zero tokens. Skips cleanly while the
+      # directory is empty (populated by scripts/keep_golden_run.py after step 5.2).
+      - name: Replay every golden run
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          runs=(evals/golden-runs/*/)
+          if [ "${#runs[@]}" -eq 0 ]; then
+            echo "no golden runs kept yet - nothing to replay"
+            exit 0
+          fi
+          rc=0
+          for run in "${runs[@]}"; do
+            echo "== replay ${run}"
+            python -m scripts.eval_engage --rescore "${run%/}" --replay --skip-judge || rc=1
+          done
+          exit "$rc"
+
+  eval:
+    name: Live eval (manual, costs tokens)
+    # T-7: only ever runs from the manual `workflow_dispatch` trigger above - never on
+    # push/PR, so it can never become a merge gate by accident. One named case, one
+    # budget cap, skip-judge to keep it small (a single deterministic scoring pass, not
+    # also an LLM-judge call) - this is a smoke run, not the full eval suite.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5 (SHA-pinned)
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 (SHA-pinned)
+        with:
+          node-version: "20"
+      # eval_engage.py drives the Agent SDK, which needs the Claude Code CLI itself on
+      # PATH (requirements-dev.txt's own comment on claude-agent-sdk) - not vendored,
+      # installed here only, only when this job actually runs.
+      - name: Install the Claude Code CLI (Agent SDK driver)
+        run: npm install -g @anthropic-ai/claude-code
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - name: Run one named eval case
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EVAL_CASE: ${{ github.event.inputs.case }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            # Never a hard failure: a repo without the secret configured (e.g. a fork)
+            # must be able to see this job exists without it silently spending tokens
+            # it has no key for, and without turning a missing optional secret into red CI.
+            echo "::warning::ANTHROPIC_API_KEY is not set - live eval skipped."
+            echo "Add it under Settings > Secrets and variables > Actions to enable this job."
+            exit 0
+          fi
+          python -m scripts.eval_engage --case "${EVAL_CASE:-process-light-engagement}" \
+            --max-budget 5 --max-turns 40 --skip-judge
+
+  dashboard-ui:
+    name: dashboard-ui (build + test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: dashboard-ui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (SHA-pinned, 2026-08-19 audit)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 (SHA-pinned)
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: dashboard-ui/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: lint
+        run: npm run lint --if-present
+      # data/dashboard-data.json is generated and gitignored; App.tsx imports it statically,
+      # so the build needs it first (first run of this job, 2026-09-12).
+      - run: npm run data
+      - run: npm run build

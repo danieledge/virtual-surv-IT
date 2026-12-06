@@ -1,10 +1,10 @@
 ---
-description: Review existing code for robustness and audit/regulatory defensibility (evaluator-optimizer loop)
+description: Engine behind `/review --depth audit` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <path/glob of code to review, or a commit range>
 disable-model-invocation: true
 ---
 
-Under the PM (CLAUDE.md §6), review for robustness and whether it would **stand up to audit
+Under the PM (CLAUDE.md §6), review for soundness and whether it would **stand up to audit
 and regulatory scrutiny**: **$ARGUMENTS**
 
 **If no target was given, first ask the user where the code is** (path/glob, repo/branch,
@@ -32,11 +32,11 @@ Run an **evaluator-optimizer loop**:
    (`docs/code-review-method.md`). Audit mode: pre-existing issues stay in scope. The embedded
    `/deep-review` asks whether the code was **AI-assisted / vibe-coded**; if so, carry its
    **🧑‍💻 Prompting guidance** through into the audit report (see `docs/review/output-format.md`).
-2. **compliance-reviewer** - use the **jurisdiction(s)** already established at step 1's
-   `/deep-review` **intake** (asked and answered before any reviewer is dispatched; or CLAUDE.md
-   §2 / `docs/scope-and-stack.md`); **only ask if still unknown** - don't re-ask what intake
-   captured, and don't wait for `code-reviewer`'s output: jurisdiction is an intake answer, not a
-   review result. It assesses against the **applicable** regime(s) and states
+2. **compliance-reviewer** - **state the jurisdiction(s) already established at step 1's
+   `/deep-review` intake IN ITS DISPATCH BRIEF** ("Jurisdiction(s): ..." - its step 1 consumes
+   a brief-stated jurisdiction without re-deriving it from `docs/scope-and-stack.md`); **only
+   ask if still unknown** - don't re-ask what intake captured, and don't wait for
+   `code-reviewer`'s output: jurisdiction is an intake answer, not a review result. It assesses against the **applicable** regime(s) and states
    what's applicable vs not. Then: auditability, the alert→logic→obligation trace, threshold
    rationale, secrets/PII, test coverage, and change control.
 
@@ -63,7 +63,7 @@ Run an **evaluator-optimizer loop**:
    pass's** (2026-08-12): the fixes just applied changed the files, so any file list/language
    breakdown forwarded into the first pass is now stale - re-run `review-scorer`'s context step
    (or let `code-reviewer` derive it itself) rather than re-forwarding what step 1/2 used. **Record every pass as it happens** in the Delivery
-   Report's iteration log (§1a: journey strip + append-only hand-off row per review pass, fix
+   Report's iteration log (§2a: journey strip + append-only hand-off row per review pass, fix
    routing and re-review - operating guide, Outcome discipline 5); earlier pass verdicts are
    never rewritten. Loop until everything fixable is fixed; the only items left
    are those needing a **human decision** (mark 🔴 Open / needs human review, not "deferred").
@@ -76,7 +76,7 @@ Run an **evaluator-optimizer loop**:
    🔵 style & form lane, a tooling-coverage section, **and - MANDATORY - a `## 🔵 Developer
    guidance - improving future code` section** (2-4 points, even on a clean pass;
    `check_artifacts` mechanically flags it missing/empty as `FINDINGS-NO-DEV-GUIDANCE`, but
-   verify it's genuinely there before presenting, don't rely on the gate). Use the standalone
+   verify it's there before presenting, don't rely on the gate). Use the standalone
    clean review artifact by default; fold into the consolidated `delivery-report.md` only when
    audit is part of a larger handover.
 
@@ -91,12 +91,12 @@ Run an **evaluator-optimizer loop**:
 
 **The report is rendered from a findings pack, not hand-authored** (`docs/review/output-format.md`).
 Step 1's `/deep-review` already had `code-reviewer` write its own pack directly to
-`artifacts/<slug>/data/findings-<slug>.jsonl`, and step 2's `compliance-reviewer` writes its own
+`VSIT/engagements/<slug>/data/findings-<slug>.jsonl`, and step 2's `compliance-reviewer` writes its own
 alongside it (`findings-compliance-<slug>.jsonl`, both agents hold a Write grant scoped to exactly
 their own path, mechanically enforced) - **read both back and consolidate**: merge
 `compliance-reviewer`'s `findings[]` into the code-review pack (append; use its narrative fields
 for the audit skeleton), then run **`<python> -m scripts.check_artifacts --fix`** - it validates the
-pack (`FINDINGS-INVALID` → fix and re-run) and renders the workspace's `artifacts/<slug>/REVIEW-<slug>.md`
+pack (`FINDINGS-INVALID` → fix and re-run) and renders the workspace's `VSIT/engagements/<slug>/REVIEW-<slug>.md`
 + `.html` (render is CLOSE-only, ADR-010: `set-status closing` first). Don't hand-author or
 hand-edit the rendered report.
 (`<python>`: the `INTERPRETER=` word the step-0 probe printed, verbatim, never re-probed; direct invocation and plugin-mode paths: `.claude/skills/.shared/run-mode.md`)
@@ -121,3 +121,11 @@ together with its index row via `<python> -m scripts.engagement_state init` + `a
 signed off as Morgan, then `<python> -m scripts.check_artifacts --fix` and act on whatever it
 still flags. A pause on unanswered user input is ⛔ BLOCKED said out loud, interim output takes
 pass-scoped names, and `delivery-report.md` + the summary email are written at ✅ close only.
+
+**If a reviewer pass crashes, times out or returns nothing:** re-dispatch it **once**; if the
+second attempt also fails, STOP and tell the user which pass failed (error text verbatim),
+record `REVIEW-INCOMPLETE` in the log and the pack's `limitations`, retag every downstream
+finding 🧠 inferred, and say "REVIEW-INCOMPLETE - <pass> did not run" in the verdict. Then
+check the retag mechanically with `<python> -m scripts.eval_score --check-tag-basis
+<pack>.jsonl` (exits 1 if a finding still claims `basis: measured`). Full rule:
+`.claude/skills/.shared/workflow-dispatch.md` §A reviewer pass that crashes.

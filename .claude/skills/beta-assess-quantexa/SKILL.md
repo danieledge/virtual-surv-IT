@@ -1,5 +1,5 @@
 ---
-description: BETA - assess a Quantexa TM implementation against BRDs/TSDs - requirements-to-artifact traceability with a Quantexa knowledge base
+description: Engine behind `/review --focus quantexa` - type that instead (this name is kept for one release, 2026-09-13)
 argument-hint: <repo path + where the BRDs/TSDs are>
 disable-model-invocation: true
 ---
@@ -66,7 +66,7 @@ and UI config.
   5. **Potential impact if unaddressed:** the consequence in the domain's terms - missed
      detections / false negatives, alert-volume or tuning effects, scorecard/alerting
      behaviour changes, audit or regulatory exposure, operational cost - tagged 🧠 when
-     projected rather than observed, and honest about magnitude uncertainty;
+     projected rather than observed, and explicit about magnitude uncertainty;
   6. **Recommended action:** concrete and routed (code change / config change / TSD
      correction / client decision needed).
   This is the audit profession's **5 C's** (criteria / condition / cause / consequence /
@@ -88,7 +88,7 @@ residual risk** section must state: static-only basis, gated-documentation limit
 UI-managed configuration not exported, and every 🧠 inferred schema assumption). Update the
 working project's codebase map at close.
 
-**Data safety (§5):** BRDs/TSDs and estate code stay in `artifacts/`/local paths - never
+**Data safety (§5):** BRDs/TSDs and estate code stay in `VSIT/engagements/`/local paths - never
 commit client material, never put client detail in this skill or its KB (the KB is
 plugin-scoped and travels across projects; estate-specific knowledge belongs in the working
 project's codebase map).

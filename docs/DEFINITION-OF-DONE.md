@@ -32,12 +32,12 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 > **How these gates are enforced (note).** Most items below are **prompt-enforced and
 > eval-sampled**, not CI-enforced: the PM and `compliance-reviewer` attest them, and the eval
 > harness (`/run-evals`) samples for drift - CI cannot see engagement deliverables because
-> `artifacts/` is deliberately git-ignored. The mechanical exceptions: the repo's own code is
+> `VSIT/engagements/` is deliberately git-ignored. The mechanical exceptions: the repo's own code is
 > CI-tested (pytest, lint, secret-scan, no-raw-data), and the **Distributable**,
 > **Engagement-summary email**, **Indexed** and **Stateful** items have a one-command check
 > the PM runs at this gate - and can run at ANY point mid-engagement, since the living index
 > makes the gate meaningful before close: `python -m scripts.check_artifacts --fix`, run per
-> engagement workspace `artifacts/<slug>/` (ADR-008/ADR-010; a legacy flat pack is checked the
+> engagement workspace `VSIT/engagements/<slug>/` (ADR-008/ADR-010; a legacy flat pack is checked the
 > same way). **`--fix`** mechanically resolves the auto-fixable defects (render missing HTML;
 > rename a mis-typed email and sync the state; re-render a stale or hand-edited index from the
 > state, backing the hand-edited text up; render the close-only `REVIEW-<slug>.md` from its
@@ -59,7 +59,9 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 > **Finding codes (the full mechanical register):** `MISSING-HTML` · `MISSING-INDEX` ·
 > `INDEX-NO-STATUS` · `STALE-INDEX` · `INDEX-HAND-EDITED` · `FINAL-BEFORE-CLOSE` (incl. the
 > close-only `REVIEW-*.md`) · `SUMMARY-BEFORE-CLOSE` · `MISSING-SUMMARY-EMAIL` ·
-> `SUMMARY-WRONG-EXT` · `STALE-STATUS` · `STALE-DOCSTATUS` · `CODE-NO-QA` / `CODE-NO-TESTS`
+> `SUMMARY-WRONG-EXT` · `INTERIM-WRONG-EXT` (the optional `/status-email` interim update,
+> `interim-update-N.txt`, must be a `.txt` too - same rule as the close email, but never
+> close-gated) · `STALE-STATUS` · `STALE-DOCSTATUS` · `CODE-NO-QA` / `CODE-NO-TESTS`
 > (scoped per folder - a sibling engagement's QA never vouches) · `FINDING-NO-IMPACT` ·
 > `FINDINGS-CWORD-LABELS` · `FINDINGS-INVALID` · `FINDINGS-NO-DEV-GUIDANCE` (a review-shaped
 > artifact - has `## Findings` - missing or leaving empty the mandatory `## 🔵 Developer
@@ -80,7 +82,13 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 > `COUNT-MISMATCH` (the rendered `REVIEW-<slug>.md`'s finding IDs and disposition tally no
 > longer match the current `data/findings-<slug>.jsonl` pack - "one authoritative number
 > everywhere," mechanised where a marker exists to check it; audit finding #3, 2026-07-30) ·
-> `NESTED-PACK` (a pack
+> `TOC-DUPLICATE-RENDER` (more than one `[TOC]` marker in the source - the toc extension
+> renders a full contents block per marker) · `ANCHOR-BROKEN` (a markdown link's `#anchor`
+> has no matching heading `id` in the render - a duplicate-TOC id suffix, a hand-guessed
+> slug, or a section that was never written) · `STALE-REVIEWABILITY-BLOCKER` (a known
+> placeholder like "UNABLE TO ASSESS" survives into the rendered artifact; incident log
+> #42-#44, 2026-09 - all three were previously caught only by a human rendering the page
+> and eyeballing it) · `NESTED-PACK` (a pack
 > initialised inside another workspace; init now refuses the shape) · `ARCHIVED-OPEN`
 > (a `.archive` marker on a pack that never passed the close gate - warned, never a
 > silent skip; 0.33.2) · `FLAT-PACK-UNMIGRATED` · `ORPHAN-ARTIFACT` (workspace-mode root files;
@@ -88,6 +96,13 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 > `MAP-NO-ASOF` / `MAP-NO-ANCHOR` · `MAP-STALE-ANCHOR` / `MAP-STALE` (staleness budget) ·
 > `MAP-ENTRY-NO-ASOF` / `MAP-ENTRY-NO-ANCHOR` / `MAP-STALE-ENTRY-ANCHOR` · `MAP-NO-BASIS` ·
 > `MAP-SECRET`.
+>
+> **Advisory only, never gates close** (`check_artifacts --advisory`, printed separately,
+> never counted by `set-status closed`): `FUNCTION-WORD-UNMARKED` (a bare "Compliance" /
+> "Legal" / "Risk" / "Audit" as the subject of a judgement verb, with no 🤖 marker nearby -
+> could be the AI's own reviewer agent misattributed to the real department, or could just as
+> easily be a correct reference to the real department - the pattern cannot tell the two
+> apart with confidence, so it stays a human-facing heads-up rather than a gate).
 >
 > **Scan scope (0.33.2).** Directories carrying a `.archive` marker are excluded from
 > every scan (archive-in-place; `engagement_state archive <slug>` / `--all-closed`,
@@ -140,11 +155,20 @@ it. Apply the items relevant to the deliverable type - not every item fits every
   - script → idempotency and error-path tests.
 - [ ] **Independently QA'd** - `qa-engineer` (not the builder) has produced a **QA handover**
       (`qa-handover.md`) evidencing what ran, results, coverage, gaps and residual risk -
+      **at a declared LEVEL** (2026-08-20; `engagement_state set-qa-depth quick|deep|audit`).
+      The level tiers **breadth only**: existence, independence of the builder, evidence
+      preservation and the per-deliverable-type test minima hold at every level, there is no
+      `none`, and "run the COMPLETE suite" stays literal. **`quick` closes `DoD: PARTIAL - QA
+      scope reduced`** with the uncovered classes named in residual risk and the close
+      offering the upgrade ("run the deep pass → verdict upgrades") - mechanically enforced by
+      `QA-QUICK-NOT-PARTIAL`, so a cheap pass can never read as a full one, and
+      `QA-LEVEL-UNDECLARED` when a handover exists with no level recorded. Absence of a level
+      is never "quick" -
       **with the full cycle history**: one test-cycles row per pass (append-only, failed
       verdicts preserved) and defect lifecycle (raised in pass → routed to → fix evidence →
       verified fixed in pass). A multi-pass engagement whose docs read first-pass-clean fails
       this gate. **QA evidence is preserved, not deleted**: independent test suites and run
-      evidence survive under `artifacts/` (file or content hash) - an independence claim whose
+      evidence survive under `VSIT/engagements/` (file or content hash) - an independence claim whose
       evidence was deleted is unfalsifiable and fails this gate. A **📊 measured** tag needs a
       surviving artifact (output, log, tool cache); where nothing survives, the claim is
       retagged **🧠 inferred** before close (2026-07-25 independent review: "600 randomised
@@ -152,16 +176,26 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 - [ ] **Code-reviewed (deep)** - `code-reviewer` ran; **no Critical findings open**;
       filtered/ reported counts recorded; every finding has a **disposition** (fixed / open /
       accepted / deferred) and the review carries a **🔵 Developer guidance - improving future
-      code** section (always present, even on a clean pass).
+      code** section (the heading is always present, even on a clean pass). **Where the
+      deliverable contains no code** - an analysis, an investigation, a policy or threshold
+      review - that section states in one line that it does not apply and why; it is never
+      filled with invented coding advice (`docs/review/output-format.md`).
+- [ ] **Unattended runs close PARTIAL** - an engagement the human authorised as unattended
+      (`--auto`) reaches every line on this list **except human sign-off**, and must never
+      record itself as signed off. It closes **PARTIAL with "human sign-off" outstanding**,
+      and carries the **assumption ledger** - every question it answered on its own
+      judgement, with its reasoning - in the delivery report and one ticket comment.
+      Mechanically checked (`AUTO-NOT-PARTIAL`, `AUTO-LEDGER-MISSING`); the flag itself is
+      recorded by the launcher, not by the run. Detail: `.claude/skills/engage/references/auto-mode.md`.
 - [ ] **Critiqued against the named standard** - **opt-in, off by default**
-      (`.claude/team-preferences.json` `standards_critique`, project-wide, configurable via
+      (`VSIT/config/preferences.json` `standards_critique`, project-wide, configurable via
       `/preferences` or the installer - same mechanism as `regulatory_citations`, opposite
       default: this is a full second review pass over an already-finished deliverable, not a
       universal expectation). **When on:** before handover, a critic **who is not the
       author** checked each major deliverable against its profession's named criteria
       (findings → the 5 C's shape in `docs/review/output-format.md`; requirements → BABOK
       quality criteria; QA evidence → ISO/IEC 29119-shaped completeness; validation reports →
-      SR 11-7-style documentation expectations), and the deliverable records which standard
+      SR 26-2-style documentation expectations, which replaced SR 11-7 on 17 Apr 2026), and the deliverable records which standard
       it was checked against (operating guide, Outcome discipline 6). Ungrounded
       "second-look" passes do not satisfy this gate. **When off,** this item is **N/A, not a
       failure** - say so plainly rather than silently omitting it.
@@ -202,8 +236,15 @@ it. Apply the items relevant to the deliverable type - not every item fits every
       from the doc **alone** (no tribal knowledge, no unexplained jargon, commands
       copy-pastable). `compliance-reviewer` checks usability at this gate, not merely
       existence.
+- [ ] **No internal team-tooling mechanics in stakeholder-facing prose** (ISRT 2026-09-15) -
+      hook/guard names, write-scope workarounds, dispatch retries, model-provider quirks: none
+      of it belongs in a delivery report, a specialist memo or the summary email's lead
+      paragraph. That content, if worth recording at all, goes in §2a's iteration log or the
+      developer handover, never the reader-facing narrative. `compliance-reviewer` checks this
+      at the same gate as usability above - a live report found two memos both opening their
+      lead paragraph with a note about the write-tool guard.
 - [ ] **Indexed - a LIVING, GENERATED START-HERE entry point** - the workspace's
-      `artifacts/<slug>/START-HERE.md` (render shape: `docs/templates/start-here.md`) is
+      `VSIT/engagements/<slug>/START-HERE.md` (render shape: `docs/templates/start-here.md`) is
       **rendered from `engagement-state.json` at engagement open** (`engagement_state init`)
       alongside the brief, gains a row **the moment each artifact is written**
       (`add-artifact`, in the same turn), and is finalised at close: verdict,
@@ -230,6 +271,7 @@ it. Apply the items relevant to the deliverable type - not every item fits every
 - [ ] **Distributable** - evidence produced in `.md` **and** `.html`
       (`python -m scripts.render_html`). **By default one consolidated Delivery Report**
       (`docs/templates/delivery-report.md`) holds all sections; split into separate artifacts
+      **Single-deliverable carve-out (2026-08-18):** when one artifact already carries the engagement's substance, it IS the delivery - closing block appended to it, no separate wrapper report, no invented executive summary; the summary email still closes the engagement (bookends §Single-deliverable close).
       only if a control requires it.
 - [ ] **Reconciled at close** - before START-HERE flips to ✅, every document the engagement
       produced or touched (including code-adjacent ones: deliverable README, module
@@ -242,7 +284,7 @@ it. Apply the items relevant to the deliverable type - not every item fits every
       and README shipped "final" in a fix-cycle-2 pack, with a struck citation still live.)
 - [ ] **Engagement-summary email** - the PM (**Morgan**) has written a short email-format cover
       note summarising what was done and where it stands, saved as a **`.txt` in the
-      workspace `artifacts/<slug>/`**
+      workspace `VSIT/engagements/<slug>/`**
       (`docs/templates/engagement-summary-email.md`). **Written in the close window only**
       (🔒 closing → ✅) - its existence
       is the signal the engagement is closing/closed, so a blocked/in-progress engagement must
@@ -250,7 +292,7 @@ it. Apply the items relevant to the deliverable type - not every item fits every
       (`SUMMARY-BEFORE-CLOSE`). Address it to the requester **only if the name is known** -
       otherwise open with "Hi,"; sign off as Morgan. (It's an email, so it stays `.txt` and is
       the one artifact not rendered to HTML.)
-- [ ] **Codebase map updated** - the working project's codebase map (`docs/codebase-map.md`,
+- [ ] **Codebase map updated** - the working project's codebase map (`VSIT/shared/map.md`,
       template `docs/templates/codebase-map.md`, decision ADR-003) was **consulted at open**
       (header + §3 history loaded at turn 0; full §2 sections read just-in-time when relied on -
       not pre-loaded, per ADR-003) **and updated at close**: entries added with 📊/🧠 tags, dates
@@ -262,7 +304,59 @@ it. Apply the items relevant to the deliverable type - not every item fits every
       the staleness budget, basis tags, secrets) is part of the
       `python -m scripts.check_artifacts` gate.
 - [ ] **Signed off** - human approval recorded at the gate; nothing touching live systems
-      proceeds without it.
+      proceeds without it. **The team cannot record this for itself**: `engagement_state
+      sign-off` writes the ratification only once the human has created
+      `VSIT/engagements/<slug>/.human-sign-off`, and `guard-consent-writes.py` blocks the
+      model from creating that filename by any route (Write, Edit or a shell redirect) - the
+      same shape as the execution-consent marker, for the same reason. Ask the user to run
+      `touch VSIT/engagements/<slug>/.human-sign-off` (or `New-Item -ItemType File ...` on
+      Windows) themselves; never create it, never offer to. Until it exists, the truthful
+      close state is PARTIAL with "human sign-off" outstanding.
+
+## HARD or ADVISORY - what actually enforces each item
+
+Every line above is a requirement. They are **not** equally enforced, and pretending otherwise is
+how a checklist stops being a gate. HARD means something mechanical refuses or reports when the
+item is missing, and names the file that does it. ADVISORY means the only thing holding the item
+up is the model following prose - a reviewer, or the human at the gate, is the check.
+
+State current as of 2026-09-12, after the audit-remediation pass.
+
+| DoD item | HARD / ADVISORY | Mechanism (file) |
+|---|---|---|
+| Briefed | ADVISORY | Skill prose (`.claude/skills/.shared/engagement-bookends.md` standard open). No finding code checks a brief exists. |
+| Traceable (RTM) | HARD | `scripts/validate_rtm.py`, run at the DoD gate; `scripts/check_citations.py` for pinpoint citations. |
+| Open questions dispositioned | ADVISORY | Skill prose + `compliance-reviewer`'s read. Nothing counts dangling questions. |
+| Tested | ADVISORY | Prose. `check_artifacts` cannot tell a passing suite from a claimed one; the QA handover is the evidence a human reads. |
+| Independently QA'd | HARD (partly) | `QA-QUICK-NOT-PARTIAL`, `QA-LEVEL-UNDECLARED` in `scripts/check_artifacts.py`. The *independence* and *evidence-preservation* halves stay ADVISORY. |
+| Code-reviewed (deep) | HARD (partly) | `PACK-UNSCORED` + findings-pack schema checks (`scripts/validate_findings.py`). That a review actually RAN is advisory; that its pack is well-formed and scored is mechanical. |
+| Unattended runs close PARTIAL | HARD | `AUTO-NOT-PARTIAL`, `AUTO-LEDGER-MISSING` in `scripts/check_artifacts.py`; the `--auto` flag is recorded by the launcher, not the run. |
+| Critiqued against the named standard | ADVISORY | Opt-in preference; prose only when on. |
+| Audit-compatible skeleton | HARD (partly) | Report shape is rendered from the pack by `check_artifacts --fix`, so the sections exist; their CONTENT is advisory. |
+| Independent synthesis read (Audit) | ADVISORY | Skill prose (`/audit-review` step 6). Nothing checks who read the pack. |
+| Performance-reviewed | ADVISORY | Prose, plus the basis rule below. |
+| Evidence tags match tooling coverage | HARD | `python -m scripts.eval_score --check-tag-basis <pack>.jsonl` - exits 1 when the pack records a tool or pass as missing/skipped/failed while a finding still claims `basis: measured` (W-9). |
+| Compliance-reviewed | ADVISORY | Routing prose. Conditional on deliverable type, which no checker can determine. |
+| Documented for handover | ADVISORY | Prose; `compliance-reviewer` reads it at the gate. |
+| Handover docs clear & usable | ADVISORY | Judgement by definition - a reviewer's read, never a checker's. |
+| No internal tooling mechanics in stakeholder prose | ADVISORY | `compliance-reviewer`'s read at the same gate. Nothing mechanical greps for hook/guard names in reader-facing sections. |
+| Indexed (living START-HERE) | HARD | `MISSING-INDEX`, `STALE-INDEX`, `STATE-STALE-RENDER`, `INDEX-HAND-EDITED`, `REGISTRY-STALE` (`scripts/check_artifacts.py`); the render is hash-verified. |
+| Stateful | HARD | `INDEX-NO-STATUS`, `FINAL-BEFORE-CLOSE`, `SUMMARY-BEFORE-CLOSE`, `STATE-INVALID`; `set-status closed` validates and rolls back. |
+| Distributable (.md + .html) | HARD | `MISSING-HTML` + `check_artifacts --fix` auto-renders. |
+| Reconciled at close | HARD (partly) | `STALE-DOCSTATUS` covers document-control Status fields only. The sweep itself is ADVISORY. |
+| Engagement-summary email | HARD | Presence, `.txt` naming and close-window timing checked (`SUMMARY-BEFORE-CLOSE`, auto-renamed by `--fix`). Its content is advisory. |
+| Codebase map updated | HARD (partly) | Size, provenance, anchor resolution, staleness budget, basis tags and secrets are checked (`MAP-*`); whether the map is CORRECT is advisory. Anchors are fingerprinted by `scripts/repo_skeleton.py --fingerprint`. |
+| Dispatch budget respected | HARD | `engagement_state record-dispatch` is written by the PostToolUse Task hook (`subagent_return_budget.py`), not by the session; `budget-status` exits 3 past the cap and the gate reports `DISPATCH-OVER-BUDGET`. **The hook is PostToolUse and cannot BLOCK a dispatch** - it counts and reports. |
+| DoD backstop at turn end | HARD (bounded) | `dod_stop_gate.py` blocks at stop while findings are open; the suppression note no longer silences it, and it gives up after 3 blocks per engagement, recording `DOD-GATE-EXHAUSTED`. After that it warns rather than blocks - deliberately, so a stuck session can still end. |
+| Signed off | HARD | `engagement_state sign-off` requires the human-created `<pack>/.human-sign-off`; `guard-consent-writes.py` blocks the model from creating that filename. |
+
+**What is still ADVISORY, said plainly.** That a brief exists; that tests were actually run and
+passed; that the QA reviewer was independent and its evidence survived; that a review
+pass ran at the stated depth; that the standards critique, the compliance routing, the
+independent synthesis read and the close-time reconciliation sweep happened; and that any of the
+prose in any artifact is true. Those rest on the model following its instructions and on the
+human reading the pack. The mechanical gates check SHAPE, TIMING and INTERNAL CONSISTENCY - they
+do not check that work was done, and no amount of tightening them will.
 
 ## When execution consent is withheld (static-only mode)
 
@@ -270,7 +364,7 @@ The **Tested** and **Independently QA'd** items require *running* code, but exec
 default** (§7) and only a **human** can grant it (creating `.claude/.exec-consent` or setting
 `CST_ALLOW_EXEC=1` - the model is blocked from writing either, so the intake "yes" is *intent, not
 the grant*). If consent is not granted for an engagement that ships code, those two items **cannot
-be met** - and the gate must say so honestly rather than deadlock or overstate "done":
+be met** - and the gate must say so plainly rather than deadlock or overstate "done":
 
 - `qa-engineer` still **authors** the full test plan and test code, but the run is blocked - the QA
   verdict is **🧠 inferred (tests written, not executed)**, never a pass.
@@ -281,7 +375,7 @@ be met** - and the gate must say so honestly rather than deadlock or overstate "
   "independently QA'd". Close every such engagement by offering the one action that lifts it: the
   user grants consent, the team runs the complete suite, and the verdict upgrades.
 
-This is the honest way out of the static-only default; it is **not** a licence to skip QA when
+This is the legitimate way out of the static-only default; it is **not** a licence to skip QA when
 consent **is** available (operating guide §4a - deliverable code ships with tests and an
 independent QA pass, no workflow exempt).
 

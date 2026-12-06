@@ -1,5 +1,33 @@
 # Frequently asked questions
 
+**What leaves my machine?**
+Every file the model reads goes to the model provider as prompt context; that is why the
+raw-data folder is blocked outright by an always-on guard and everything else needs your
+attestation that it carries no prohibited PII or MNPI. At install time the helper fetches the
+clone and pinned, SHA-256-verified analyser binaries from GitHub, dev requirements from PyPI
+(hash-pinned) and eslint/tsc from npm; `--no-downloads` fetches nothing. At runtime the
+team's own scripts make no network calls. The full list: [`SECURITY.md`](../SECURITY.md),
+"Data flow and network egress".
+
+**What does it cost?**
+Morgan states how many specialists a job needs and why before any fan-out, and the status
+line shows the running spend. A narrated review demo is light on tokens; a full guided build
+delivery is a real nine-agent run at roughly 4 to 8 USD (the measured number is in the
+README's token-usage section). Reading a captured demo transcript costs nothing.
+
+**What do I need installed?**
+Python 3.9 or newer on PATH (`python`, `python3` or the `py` launcher; the safety guards run
+on it), `git`, Claude Code with plugin support, and on Windows a POSIX `sh` for the hooks:
+Git Bash (ships with Git for Windows) or WSL. The review analysers are optional; a review
+runs without them and says which findings are inferred rather than measured.
+
+**Does it work on Windows?**
+Yes, with Git Bash or WSL for the hook launcher. The launcher probes `python3`, `python` and
+`py` (it recognises the Microsoft Store alias stub), pins UTF-8 for the hook streams, and
+serialises hook launches under fan-out; corporate Windows laptops with endpoint security are
+the machines most of the latency work here was measured on. Slow startup on a local-scope
+install is a known issue with a documented workaround (README, Known issues).
+
 **What can it actually do?**
 Lots! If it comes up in surveillance engineering, there's probably a specialist for it. The
 short version:
@@ -33,7 +61,7 @@ blank chat box. A chat window cannot give you:
 | With a chat window | With this |
 |---|---|
 | The quality of the output depends on *today's* prompt: your best prompting on a good day, someone else's on a bad one. | The prompting **is the repo**: intake questions, review method, templates and standing rules, version-controlled, peer-reviewable, identical on every engagement, and regression-tested by an eval harness. |
-| The domain knowledge has to be typed in every session: typologies, MW79, SR 11-7, ATL/BTL method, EARS syntax… | Encoded once, cited to sources, and loaded only when relevant, with a register that grows instead of a prompt that gets retyped. |
+| The domain knowledge has to be typed in every session: typologies, MW79, SR 26-2, ATL/BTL method, EARS syntax… | Encoded once, cited to sources, and loaded only when relevant, with a register that grows instead of a prompt that gets retyped. |
 | One context does everything: it writes the code, reviews its own code, and declares itself done. | **Separation of duties**: reviewers hold no `Write`/`Edit` tools, QA and validation run as separate agents from the build, and a fresh context reviews without the author's bias. |
 | Whatever you paste **leaves**: into someone's context window, on their retention terms. | Raw data under `data/raw/` is **kept from the model's file-read tools** (hook + OS deny-list + a CI check); the model works downstream of masking, and code execution needs a human-created consent file. (PoC-grade controls with limits documented in ADR-002, not a sandbox.) |
 | The output is a transcript. Six months later an auditor asks "why this threshold?" and the answer is scrolling. | The output is an **evidence pack**: RTM, tuning rationale with dates, finding dispositions, review reports, and a Definition of Done, in `.md` + `.html`, gated by a mechanical check. |
@@ -44,7 +72,7 @@ is also why the pattern transfers: swap the surveillance domain knowledge for an
 domain and the harness (dormancy, gates, segregation, evidence, evals) carries over.
 
 **What's the difference between "measured" and "inferred"? I keep seeing 📊 and 🧠 tags.**
-It's the team's honesty system, and probably the single most useful thing to understand.
+It's the team's evidence system, and probably the single most useful thing to understand.
 📊 **observed/measured** means the team actually ran or counted something and the evidence
 exists on disk: a test run, a line count, a diff. You can go look. 🧠 **inferred** means it's
 a reasoned conclusion, not a measurement: "this loop is probably slow at your volumes" from
@@ -55,7 +83,7 @@ dress up as a fact, and it's enforced: a "measured" claim whose evidence file go
 downgraded to inferred at close.
 
 **Does it hallucinate?**
-LLMs can, so the honest answer is: the system is built assuming it will try, and is designed
+LLMs can, so the plain answer is: the system is built assuming it will try, and is designed
 to catch it. Every data claim needs an evidence tag (above). Citations run through a
 mechanical gate that flags anything unverified rather than letting the model invent a
 plausible-looking URL. A mechanical checker verifies claimed files actually exist on disk,
@@ -82,7 +110,7 @@ calls the analysers directly, and says so.
 By design: review is static by default, because running code under review is a real risk.
 Execution needs consent that only you can grant, by creating a marker file the model is
 physically blocked from writing (a hook enforces it, and the model can't edit the hook
-either). Until then, anything that would need a run stays honestly tagged 🧠 inferred.
+either). Until then, anything that would need a run stays tagged 🧠 inferred.
 Granting it is one command, run by you - always with the **absolute project path**, so a
 terminal sitting in another directory can't create the marker in the wrong place:
 
@@ -125,10 +153,10 @@ checked, not just a convention: the DoD gate flags an unmarked persona attributi
 fabricated or wrong-role reviewer names are caught by the roster gate
 (`ROSTER-UNKNOWN` / `ROSTER-ROLE-MISMATCH`).
 
-**What's the `artifacts/` folder that appeared in my project?**
+**What's the `VSIT/engagements/` folder that appeared in my project?**
 That's the engagement's paper trail - everything the team produces lands there, each document
 in both `.md` (source) and `.html` (readable render). Each engagement gets its **own
-workspace subfolder**, `artifacts/<slug>/`, so several engagements can coexist at
+workspace subfolder**, `VSIT/engagements/<slug>/`, so several engagements can coexist at
 independent states; the root holds a generated registry (`ENGAGEMENTS.md`) listing them.
 The key files inside a workspace: **`START-HERE.md`** is exactly what it sounds like, the
 index to read first - what this engagement is, whether it's finished (⏳ in progress /
@@ -142,12 +170,12 @@ the **`engagement-summary-*.txt`** email only appear once the close window opens
 closing) - if they're absent, the engagement isn't done, on purpose - and the flip to ✅ is
 gate-verified: the close runs the full mechanical check and refuses on any finding. Treat
 the folder as the audit trail: it's the evidence behind every claim, so archive it rather
-than delete it, and add `artifacts/` to your `.gitignore` if you don't want it in version
+than delete it, and add `VSIT/engagements/` to your `.gitignore` if you don't want it in version
 control.
 
 **What is the codebase map?**
 
-The team's memory of YOUR project: `docs/codebase-map.md` (created at the first close),
+The team's memory of YOUR project: `VSIT/shared/map.md` (created at the first close),
 a short PM-curated index of durable facts about how your code is built - read at every
 engagement open so the team never starts cold, corrected/deprecated at every close, and
 mechanically hygiene-checked (size, provenance anchors, staleness, no secrets). Advisory
@@ -197,7 +225,7 @@ with every artifact write), with a human-readable START-HERE generated from it. 
 session reads those, picks up the outstanding list and carries on, this has been proven live,
 twice in one day, including once after the session hit its budget cap mid-delivery. Since
 0.33.0 the resume is disk-first end to end: which engagement was active is recorded on disk
-(`artifacts/.active-engagement.json`), your intake answers (go-ahead, fix-cycle, the data
+(`VSIT/engagements/.active-engagement.json`), your intake answers (go-ahead, fix-cycle, the data
 attestation) persist as decisions, the phase and run-mode probe are cached, and a "no" to
 execution consent is recorded so a resumed session never re-asks its way into a yes.
 
@@ -217,7 +245,7 @@ where that step slots into the flow.
 
 ---
 
-Next: [Overview](OVERVIEW.md) · [Demos](demos/README.md) · [Glossary](glossary.md) · [README](../README.md)
+Next: [Overview](OVERVIEW.md) · [Demos](demos/review-demo.md) · [Glossary](glossary.md) · [README](../README.md)
 
 ## Startup feels slow in a project with lots of old engagements - can I speed it up?
 
@@ -227,8 +255,8 @@ Yes, two ways (0.33.2):
    `python -m scripts.engagement_state archive --all-closed` yourself). That drops a
    `.archive` marker file into each closed pack - nothing moves, links keep working,
    and every scanner (DoD checker, end-of-turn gate, registry, status line, resume
-   menu) skips the folder from then on. Works on any directory under `artifacts/`,
-   not just engagement packs - `touch artifacts/legacy-stuff/.archive` excludes a
+   menu) skips the folder from then on. Works on any directory under `VSIT/engagements/`,
+   not just engagement packs - `touch VSIT/engagements/legacy-stuff/.archive` excludes a
    folder by hand. `unarchive <slug>` brings one back.
 2. **Nothing at all.** Engagements closed on 0.33.2+ store a fingerprint at close;
    unchanged closed packs are skipped automatically. Packs closed on older versions

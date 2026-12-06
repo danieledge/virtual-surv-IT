@@ -144,6 +144,56 @@ def _git_last_commit_ts(paths: list[str], root: Path = _ROOT) -> int | None:
     return int(ts) if ts.isdigit() else None
 
 
+# Everything the plugin ships. plugin.json's version is the plugin update mechanism: with the
+# number unchanged, `claude plugin update` leaves every installed cache exactly as it was (the
+# owner's corporate box ran a stale 0.37.0 cache all day on 2026-09-14 while each "Plugin
+# updated" line copied nothing). So a change to any shipped file since the last bump is a
+# promotion finding, guard hooks first among them (framework review 2026-09-13, step 6.7).
+# Measured from the last commit that touched plugin.json, not from a tag: the tags stopped at
+# v0.9.1 and the version file is what an install reads.
+_PLUGIN_PATHS = [
+    ".claude/hooks",
+    "hooks/hooks.json",
+    ".claude/skills",
+    ".claude/agents",
+    "scripts",
+    "docs",
+    "CLAUDE.md",
+]
+_VERSION_FILE = ".claude-plugin/plugin.json"
+
+
+def _git_hook_commits_since_version_bump(root: Path = _ROOT) -> list[str] | None:
+    """Short shas of commits that touched a shipped plugin file AFTER the last commit that
+    changed plugin.json (the last version bump); [] when none, None if git is unavailable.
+
+    The bump commit itself may touch those files (it usually promotes a staged guard), so the
+    range is exclusive of it. A repo with no bump commit at all has nothing to measure from.
+    """
+    try:
+        bump = subprocess.run(  # nosec B603 B607 - fixed argv
+            ["git", "log", "-1", "--format=%H", "--", _VERSION_FILE],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if bump.returncode != 0 or not bump.stdout.strip():
+            return None
+        out = subprocess.run(  # nosec B603 B607 - fixed argv
+            ["git", "log", "--format=%h", f"{bump.stdout.strip()}..HEAD", "--", *_PLUGIN_PATHS],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
 def _git_dirty_paths(paths: list[str], root: Path = _ROOT) -> list[str] | None:
     """Prompt-bearing paths with UNCOMMITTED changes; [] when clean, None if git is unavailable.
 
@@ -265,8 +315,21 @@ def _runs_findings(
         )
         return findings  # counts cannot be compared against a partial evidence set
 
-    cases_recorded = {str(row.get("case")) for row in recorded}
-    cases_passed = {str(row.get("case")) for row in recorded if row.get("passed") is True}
+    # Raw pass/fail comes from mode=="run" scoring rows ONLY (a rescore row is the
+    # adjudication lane's evidence, never a raw pass), and where several cited runs scored
+    # the same case, the LATEST cited run's row is that case's raw state. The previous
+    # any-row-wins union let an early PASS hide a later FAIL, and let a rescore silently
+    # inflate the raw count (2026-08-19 external audit finding 5B; the 0.35.0 baseline's
+    # own rescore row demonstrated the inflation live).
+    scored = [row for row in recorded if str(row.get("mode") or "run") == "run"]
+    latest: dict[str, dict] = {}
+    for row in scored:  # file order breaks run_id ties: the log is append-only/chronological
+        case = str(row.get("case"))
+        prior = latest.get(case)
+        if prior is None or str(row.get("run_id")) >= str(prior.get("run_id")):
+            latest[case] = row
+    cases_recorded = set(latest)
+    cases_passed = {case for case, row in latest.items() if row.get("passed") is True}
     if counts["cases_total"] != len(cases_recorded):
         findings.append(
             f"RELEASE-GATE: {baseline_name} declares cases_total: {counts['cases_total']} but the "
@@ -362,6 +425,42 @@ def _verdict_findings(baseline_name: str, text: str) -> list[str]:
     return findings
 
 
+def _spend_findings(
+    baseline_name: str, fields: dict[str, str], run_ids: list[str], root: Path
+) -> list[str]:
+    """The spend ledger (2026-09-13 framework review, step 5.10): when the block declares
+    `eval_spend_usd`, it must agree with the `cost_usd` the tracked log recorded for the cited
+    live runs (rescore rows cost nothing), within 5 percent or one dollar. A baseline that
+    understates what its evidence cost is a claim about a claim, like an unrecorded run."""
+    declared = fields.get("eval_spend_usd")
+    if declared is None:
+        return []
+    try:
+        declared_value = float(declared)
+    except ValueError:
+        return [
+            f"RELEASE-GATE: {baseline_name} eval-verdict 'eval_spend_usd: {declared}' is not a number"
+        ]
+    rows, _unparseable = _results_rows(root)
+    if rows is None:
+        return []  # _runs_findings has already reported the missing log
+    cited = set(run_ids)
+    recorded = round(
+        sum(
+            float(row.get("cost_usd") or 0)
+            for row in rows
+            if row.get("run_id") in cited and str(row.get("mode") or "run") == "run"
+        ),
+        2,
+    )
+    if abs(recorded - declared_value) > max(1.0, 0.05 * recorded):
+        return [
+            f"RELEASE-GATE: {baseline_name} declares eval_spend_usd: {declared_value:.2f} but the "
+            f"cited run(s) recorded {recorded:.2f} USD in {_RESULTS_LOG}"
+        ]
+    return []
+
+
 def _corroboration_findings(
     baseline_name: str,
     text: str,
@@ -398,6 +497,7 @@ def _corroboration_findings(
     run_ids = _cited_run_ids(fields)
     if run_ids:
         findings += _runs_findings(baseline_name, run_ids, counts, root)
+        findings += _spend_findings(baseline_name, fields, run_ids, root)
     elif not deterministic_only:
         findings.append(
             f"RELEASE-GATE: {baseline_name} eval-verdict names no 'runs:' - without run ids the "
@@ -436,6 +536,25 @@ def gate(
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
     if f"## [{version}]" not in changelog:
         findings.append(f"RELEASE-GATE: CHANGELOG.md has no entry for [{version}]")
+
+    # 1b. A shipped plugin file changed since the last version bump: `claude plugin update`
+    # copies nothing while the number stands still, so the change reaches no install (step
+    # 6.7; owner's stale-cache day, 2026-09-14).
+    hook_commits = _git_hook_commits_since_version_bump(root)
+    if hook_commits is None:
+        findings.append(
+            "RELEASE-GATE: git history unavailable - cannot verify that no shipped plugin file "
+            f"changed since the last version bump ({_VERSION_FILE})"
+        )
+    elif hook_commits:
+        shown = ", ".join(hook_commits[:5]) + (
+            f" (+{len(hook_commits) - 5} more)" if len(hook_commits) > 5 else ""
+        )
+        findings.append(
+            f"RELEASE-GATE: plugin files changed after the last version bump ({shown}) - bump "
+            f"the version in {_VERSION_FILE}: with it unchanged, `claude plugin update` leaves "
+            "every installed cache stale"
+        )
 
     # 2. Eval baseline record for THIS version.
     baseline = root / "evals" / f"eval-baseline-{version}.md"

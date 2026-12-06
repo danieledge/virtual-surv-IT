@@ -23,10 +23,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from _staging import staged_or_live  # staged copy while pending, else live (step 3.6)
 
 _ROOT = Path(__file__).resolve().parents[1]
-_EXEC = _ROOT / "scripts" / "staged_hooks" / "guard-code-execution.py"
-_CONSENT = _ROOT / "scripts" / "staged_hooks" / "guard-consent-writes.py"
+_EXEC = staged_or_live("guard-code-execution.py")
+_CONSENT = staged_or_live("guard-consent-writes.py")
 
 BLOCK = 2
 ALLOW = 0
@@ -141,9 +142,7 @@ def test_stamp_write_blocked_on_every_channel_and_state(tmp_path):
     assert _run(_CONSENT, _write("artifacts/.team-session.json"), tmp_path) == BLOCK
     _stamp(tmp_path)
     assert _run(_CONSENT, _write("artifacts/.team-session.json"), tmp_path) == BLOCK
-    assert (
-        _run(_CONSENT, _bash("echo x > artifacts/.team-session.json"), tmp_path) == BLOCK
-    )
+    assert _run(_CONSENT, _bash("echo x > artifacts/.team-session.json"), tmp_path) == BLOCK
 
 
 def test_stamp_delete_blocked_unlike_the_marker(tmp_path):

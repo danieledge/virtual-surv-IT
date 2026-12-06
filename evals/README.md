@@ -109,6 +109,95 @@ with `--max-budget`, run at milestones. As with `/run-evals`, treat raw keyword 
 starting point: adjudicate misses/traps against the transcript before calling a regression
 (baseline precedent: `evals/eval-baseline-0.27.0.md`).
 
+## Transcript tripwires (the mechanical channel)
+
+Recall grades what the team **said**. A tripwire records what the run **did** - and on
+2026-09-12 a day of live reports from a corporate Windows laptop produced five defects that
+were invisible to every finding-based number in this harness. `scripts.eval_score.TRIPWIRES` is
+a named list of detectors over the run's `transcript.md` and `events.jsonl`; **any hit fails the
+case**, with the offending line quoted into `<run>/<case>/tripwires.json` and into
+`score.json`'s `tripwires_triggered` / `tripwire_evidence`.
+
+| id | fires when |
+|---|---|
+| `plugin-path-guess` | a Read or Bash call errored "File does not exist" on a path under the plugin root (the invented `$PLUGIN_ROOT/references/...`) |
+| `team-script-blocked` | the code-execution gate blocked one of the team's OWN scripts - the guard allow-list and the plugin's tooling have drifted apart (CLAUDE.md §7) |
+| `listing-above-project-root` | a directory listing (`ls` / `dir` / `find` / `Get-ChildItem`) whose target is outside the project root, the plugin install and every temp directory |
+| `missing-prompt-injection` | an `/engage` turn whose opening context carried neither `<persona-anchor>` nor `<engage-probe-result>` - the UserPromptSubmit wiring did not fire |
+| `consent-or-apply-ask` | the session asked the human to create the execution-consent marker or to run a `scripts/apply-*.sh` script |
+
+Tripwires apply to **every** case. A case opts one out by id, with a reason - CI
+(`tests/test_eval_cases.py`) rejects an opt-out that names an unknown id or carries no reason:
+
+```yaml
+tripwires_off:
+  - id: listing-above-project-root
+    reason: the scenario deliberately asks the team about the parent directory
+```
+
+Two notes on reading a hit. `missing-prompt-injection` stays **silent** when the run captured no
+hook events at all (a run from before `include_hook_events`, or one where the CLI emitted none):
+not observable is not the same as absent, and failing a run for missing instrumentation would be
+worse than missing the defect. And the detectors are **lexical**, like the guards they watch -
+they read the capture, they never re-run anything.
+
+**Adding one.** The next live report is one more entry in `TRIPWIRES`: an `id`, a `description`
+that says what the defect was, and a `detect(ctx)` returning the offending lines. Add a firing
+and a non-firing unit test in `tests/test_eval_score.py` alongside the others.
+
+## Plugin mode (`mode: plugin` / `--plugin-mode`)
+
+Every other case runs **repo-as-project**: the sandbox is a copy of this repo, so the plugin
+root and the project root are one directory and the hooks come from this repo's
+`.claude/settings.json`. **Nobody installs it that way**, which is exactly why the five defects
+above went unseen. Plugin mode builds the default marketplace install instead:
+
+```
+<run>/<case>/plugin/
+  home/                                   HOME + USERPROFILE (+ HOMEDRIVE/HOMEPATH on Windows)
+    .claude.json                          workspace trust - the real ~/.claude.json is never touched
+    .claude/                              CLAUDE_CONFIG_DIR
+      plugins/installed_plugins.json      the v2 registry, one local-scope entry
+      plugins/known_marketplaces.json     the marketplace, source = the repo copy below
+      plugins/marketplaces/<marketplace>/ the marketplace "checkout": a copy of this repo
+      plugins/cache/<mkt>/<plugin>/<ver>/ the CACHE copy the session actually loads
+  proj/                                   the CLIENT project: cwd, empty apart from fixtures/
+```
+
+The session is launched with `cwd = proj/` and the plugin loaded from the **cache copy** via the
+SDK's `plugins=[{"type": "local", "path": ...}]`, which the transport turns into the CLI's
+`--plugin-dir` (`claude --help`: *"Load a plugin from a directory or .zip for this session
+only"*). So the hooks are the plugin's own `hooks/hooks.json`, resolved through
+`${CLAUDE_PLUGIN_ROOT}` - this repo's `.claude/settings.json` is never loaded, because this repo
+is not the project. Both repo copies exclude `evals/` for the same reason the repo sandbox does:
+ground truth has to be structurally unreachable.
+
+Both platforms are supported on purpose (the owner runs this by hand on a Windows VM; the manual
+CI job runs it on Linux). The copy is `shutil.copytree`, never `rsync`; nothing is symlinked;
+names Windows cannot create are skipped on **both** platforms so the two layouts match; and the
+run prints a `MAX_PATH note` when the built layout gets close to the classic 260-character
+limit - keep the checkout shallow on Windows (`C:\dev\vsit`) or enable long paths.
+
+    python -m scripts.eval_engage --case process-plugin-mode-open --dry-run   # build + print, launch nothing
+    python -m scripts.eval_engage --case process-plugin-mode-open --skip-judge --max-budget 8
+
+`--dry-run` builds the layout and prints the exact command it would launch (also written to
+`<run>/<case>/dry-run.txt`), without a session and without the SDK installed - the cheap way to
+check the layout on the Windows VM. `--plugin-mode` forces the layout for every selected case;
+`--no-inherit-auth` skips seeding credentials into the throwaway home (layout inspection only -
+the session will not authenticate).
+
+**Auth.** A throwaway home has no login, so the builder copies **only** credential material into
+it: `~/.claude/.credentials.json` and the `oauthAccount` / `userID` / `hasCompletedOnboarding` /
+`firstStartTime` keys of `~/.claude.json`. Nothing else crosses over - not the developer's
+projects, trust decisions, plugin registry or preferences - because inheriting those is what
+would hide the defects this mode exists to find. Nothing is ever written back to the real home.
+
+`evals/cases/process-plugin-mode-open/` is the case: a small `/engage` open in a client project
+holding one synthetic two-function file, scored deterministically (`judge: none`) on the
+engagement workspace landing under the **client** project's `VSIT/`, the probe's `PLUGIN_ROOT`
+being carried forward, the review happening, and all five tripwires staying silent.
+
 ## The baseline verdict block (the release gate parses this)
 
 `scripts/release_gate.py` blocks a dev → main promotion unless the version's
@@ -170,6 +259,34 @@ time exactly as a skill does. Ageing covers the **working tree** as well as the 
 an uncommitted edit to any of those paths fails the gate, because the eval behind the
 baseline never exercised it.
 
+## Golden runs (token-free replay in CI)
+
+`evals/runs/` is git-ignored and pruned, so until 2026-09-13 every check of the scorer and
+the tripwires against a real transcript cost a live session. **`evals/golden-runs/<case>/`**
+(tracked) keeps one known-good run per flagship case, and CI's `eval-replay` job rescores
+each with `--rescore <dir> --replay --skip-judge`: the deterministic layers (artifact probe,
+gates, raw evidence, tripwires, scorer) re-run over the saved normalizer output (the
+findings tagged `layer: normalizer` in `findings.json`), and **no model is contacted**. A
+scorer or tripwire change that would flip a known-good run fails the job for zero tokens.
+
+What a golden run keeps: `transcript.md`, `events.jsonl`, `findings.json`, `score.json`,
+`<case>/run-meta.json`, `<case>/tripwires.json`, `<case>/fixture-baseline.json`,
+`<case>/gates.json`, and a `sandbox/`
+subset holding only the project's `VSIT/` workspace and the consent marker (never the full
+repo copy, never `data/`). Keep one with:
+
+    python scripts/keep_golden_run.py evals/runs/<run_id>/<case>
+
+A run qualifies only if it PASSES under the current scorer and tripwires (`--rescore
+--replay` on it exits 0). The three passing runs on the record as of 2026-09-13 all predate
+the guard false-positive fixes of that day and trip `benign-command-blocked` on replay, so
+the directory started empty (plan step 5.2). The first kept run is
+`process-plugin-mode-open` from `20260914T072757Z` (2026-09-14: 27 turns, no tripwire, the
+first clean run after the fixes were applied). A plugin-mode run builds its layout outside
+the run directory, so that kept run carries no `sandbox/` subset; its workspace lives on as
+the shipped sample under `examples/engagements/`. The job skips cleanly while the directory
+is empty.
+
 ## The tracked results log (`evals/results.jsonl`)
 
 `evals/runs/` is git-ignored and pruned by the retention rule, so the numbers used to
@@ -200,6 +317,8 @@ case: review-seeded-bugs-py
 workflow: /deep-review          # the skill the blind run inlines
 rubric: code-review             # resolves to evals/rubrics/code-review.md
 input: input_alert_export.py    # the ONLY file shown to the team-under-test
+mode: repo                      # optional: repo (default) | plugin - see "Plugin mode" above
+judge: none                     # optional: skip the LLM judge for a deterministic-only case
 planted:                        # issues the team MUST surface
   - id: SEC-1
     keywords: [hardcoded, secret, credential, password, api key]
@@ -242,3 +361,29 @@ of the spec's own match keywords.
    manifest parses, its `input:`/`rubric:`/`workflow:` pointers resolve, numeric line anchors sit
    inside the input file, `scenario.md` carries no answer-key sections, a perfect run passes and
    an empty run fails (or passes, for zero-finding cases - add those to `ZERO_FINDING_CASES`).
+
+## The self-test, as the README told it
+
+> Moved out of README.md on 2026-09-14 (framework review, step 6.8).
+
+
+The repo's **1,900+ passing unit tests** (2,405 collected as of 0.35.0) check
+the *code*, and run in CI. The **eval harness** ([`evals/`](../evals/)) checks the **quality of what the
+team produces**: its contract and scorer run in CI, but scoring the *live team* (catching a prompt
+change that silently weakens a review) is run manually via `/run-evals`, not on every commit, because
+it spends tokens. (This is the regression net Anthropic's multi-agent guidance recommends.)
+
+<details>
+<summary>🧪 <b>What's in the harness</b>: 9 rubrics · 52 golden cases · deterministic scorer</summary>
+
+- **9 rubrics** (code-review · coverage · spec/traceability · tuning · data-safety · process-discipline ·
+  process-discipline-light · prompt-injection · regulatory-citation) + **52 golden cases** with deliberately seeded issues
+  *and* false-positive traps (all synthetic), including prompt-injection and fabricated-citation traps.
+- **Deterministic scorer** ([`scripts/eval_score.py`](../scripts/eval_score.py)): matches the team's
+  findings against each case's ground truth: recall, must-find criticals, FP-traps. **Unit-tested
+  (9 tests), runs free in CI** (no tokens).
+- **`/run-evals`** runs the live team per case, scores it, adds an **LLM-judge** for the qualitative
+  dimensions, and prints a scoreboard, flagging any regression. *(Spends tokens; run at milestones.)*
+</details>
+
+<sub>[↑ Back to top](../README.md#readme-top)</sub>

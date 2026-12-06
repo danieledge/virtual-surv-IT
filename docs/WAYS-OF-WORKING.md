@@ -40,9 +40,11 @@ flowchart LR
     Reqs([requirements pack]) --> Build
 ```
 
-> The canonical index of **all 25 skills** lives in
-> [`docs/team-operating-guide.md`](team-operating-guide.md) §Command index; the table below is
-> a summary by entry point.
+> The canonical index of **all skills** lives in
+> [`docs/operating-guide.d/command-index.md`](operating-guide.d/command-index.md) (pointed at by
+> [`docs/team-operating-guide.md`](team-operating-guide.md) §Command index); the table below is
+> a summary by entry point. No count here on purpose - hand-written counts drift (this line said
+> "25" while 27 existed, 2026-08-19 audit); the consistency test derives the real number from disk.
 
 | You bring… | Command | What runs |
 |---|---|---|
@@ -72,11 +74,11 @@ that holds review, performance, compliance, QA evidence, handover and change/ops
 of a single file - easier to read and distribute than many separate documents. Ask for
 **separate artifacts** only when a control needs a standalone (e.g. a change request to attach
 to a ticket); the templates below are the building blocks. Everything is produced in **`.md`
-and `.html`** (via `scripts/render_html.py`). An optional third format, **`.docx`** (via `scripts/render_docx.py`, python-docx), is available for non-technical reviewers who redline in Word - opt-in per project (`.claude/team-preferences.json` - set by the installer's re-runnable "Document format preferences" menu option any time, or just tell Morgan to turn it on/off - the file carries no gate) or on request; `.md` stays the one authored source either way. The **one exception** to .md+.html is the engagement-summary
+and `.html`** (via `scripts/render_html.py`). An optional third format, **`.docx`** (via `scripts/render_docx.py`, python-docx), is available for non-technical reviewers who redline in Word - opt-in per project (`VSIT/config/preferences.json` - set by the installer's re-runnable "Document format preferences" menu option any time, or just tell Morgan to turn it on/off - the file carries no gate) or on request; `.md` stays the one authored source either way. The **one exception** to .md+.html is the engagement-summary
 email, which is an email and stays a `.txt` (see the last row).
 
 > **Where each artifact lives:** everything an engagement produces goes in its own workspace
-> `artifacts/<slug>/` (one placement rule, ADR-010); the full document-type address table is in
+> `VSIT/engagements/<slug>/` (one placement rule, ADR-010); the full document-type address table is in
 > `docs/team-operating-guide.md` ("Where every document lives").
 
 > **This catalogue is the canonical template index.** The skills reference their common domain
@@ -101,7 +103,7 @@ email, which is an email and stays a `.txt` (see the last row).
 | UAT plan & results | `uat-plan.md` | acceptance-criteria-driven UAT |
 | Reg-change impact assessment | `reg-change-impact.md` | traced obligation→scenario/control/data |
 | Threshold-tuning pack | `threshold-tuning-pack.md` | **FFIEC/FATF** - ATL/BTL + segmentation |
-| TM model-validation pack | `tm-model-validation.md` | **SR 11-7** + FFIEC BSA/AML |
+| TM model-validation pack | `tm-model-validation.md` | **SR 26-2** (which superseded SR 11-7 *and* SR 21-8, the BSA/AML statement) + FFIEC BSA/AML. Check first whether the scenario is a **model** at all: a threshold rule is a deterministic rule-based process and likely is not - see `docs/scope-and-stack.md` |
 | Data dictionary | `data-dictionary.md` | **DAMA-DMBOK** field-level |
 | MI / dashboard spec | `mi-spec.md` | metrics + lineage + access |
 | Segmentation analysis | `segmentation-analysis.md` | risk-based segments → thresholds |
@@ -116,14 +118,14 @@ email, which is an email and stays a `.txt` (see the last row).
 | QA Handover (test evidence) | `qa-handover.md` | independent QA sign-off evidence |
 | Change Request / RFC | `change-request.md` | feeds your change control / CAB |
 | Ops Runbook + Release Notes | `ops-runbook.md`, `release-notes.md` | feed ops/support + release |
-| Model Validation Report | `model-validation-report.md` | **SR 11-7**, **PRA SS1/23** |
+| Model Validation Report | `model-validation-report.md` | **SR 26-2**, **PRA SS1/23**. For a statistical or ML model; a deterministic rule wants the tuning register instead |
 | Decision & open-questions log | `decision-log.md` | the **DoD "open questions dispositioned"** gate |
 | Alert investigation / case review | `alert-investigation.md` | analyst disposition record (close / escalate / SAR) |
 | SAR/STR referral pack | `sar-str-referral.md` | **CDR 2016/957** - reasons-to-suspect + 5yr retention |
-| Tuning decision register | `tuning-decision-register.md` | **SR 11-7**/FFIEC model-change-management (running log) |
+| Tuning decision register | `tuning-decision-register.md` | **SR 26-2**/FFIEC change management (running log). **This is the artifact for a threshold rule**, which SR 26-2 likely does not treat as a model |
 | Control mapping | `control-mapping.md` | scenario -> obligation -> internal control -> effectiveness |
 | Data lineage | `data-lineage.md` | feed -> field -> transform -> scenario (+ RTS 25, reconciliation) |
-| **Engagement summary email** (always, at close) | `engagement-summary-email.md` | PM cover note - **`.txt` in the workspace `artifacts/<slug>/`**, signed as Morgan ("Hi," if recipient unknown) |
+| **Engagement summary email** (always, at close) | `engagement-summary-email.md` | PM cover note - **`.txt` in the workspace `VSIT/engagements/<slug>/`**, signed as Morgan ("Hi," if recipient unknown) |
 
 > **Generic vs domain-specific templates.** Some artifacts have a **generic** and a **domain**
 > variant - use the domain one when it applies, the generic one otherwise (they are *not*
@@ -196,7 +198,7 @@ developers and QA reviewers can trust what the team hands over.
   (MIT). `/deep-review` runs the detailed, multi-dimension review (bugs, security,
   architecture, impact analysis); regulated findings (secrets, PII, broken traceability) are
   never filtered.
-- **SR 11-7 / PRA SS1/23** - model-risk governance for any ML detection.
+- **SR 26-2 / PRA SS1/23** - model-risk governance for any ML detection. SR 26-2 replaced SR 11-7 on 17 Apr 2026 and narrowed "model" to exclude deterministic rule-based processes; it also excludes generative AI entirely. Detail and the classification question: `docs/scope-and-stack.md`.
 - **Eval regression gate** - prompt/skill/agent-definition changes are validated by the eval
   harness (`/run-evals`): full pytest (contract + docs-consistency tests) plus a live golden-slice
   spot check for prompt changes; a change that drops a previously passing golden case does not land.

@@ -92,8 +92,24 @@ _RUNTIME_PARTS = (
     "INSTRUCTIONS.md",
     "team-preferences.json",
     "team-extensions.md",
+    # VSIT layout (2026-08-28): the same per-project files under their new names. Like
+    # every entry here they live in a WORKING project, never in this repo, so a reference
+    # to one is correct precisely because it does not resolve locally.
+    "preferences.json",
+    "extensions.md",
+    "derived.json",
+    "/map.md",  # VSIT/shared/map.md; the leading slash keeps docs/roadmap.md a real reference (2026-09-14)
+    "tool-availability",
+    "guard-interpreter",
+    ".team-session.json",
+    "engage-probe.json",  # the go-written probe cache (2026-08-18) - runtime, per project
+    # The launcher hands a typed request to the session in a file rather than inside the
+    # command string (2026-08-25): a quoted value does not survive PowerShell. Written at
+    # `go`, read and deleted by the opening session - never present in this repo.
+    ".request-pending.txt",
     _MARKER,
     "dashboard.html",
+    "sbom.json",  # CI-generated (scripts/sbom.py), attached to a release, never tracked
     "scst-dashboard.html",
     "dashboard-data.json",
     ".guard-interpreter",
@@ -114,6 +130,8 @@ _RUNTIME_PARTS = (
     "review-pass",
     "qa-cycle",
     "interim-findings",
+    "interim-update",
+    "interim-status-report",
     "delivery-report.md",
     "qa-handover",
     "engagement-brief",
@@ -130,9 +148,64 @@ _KNOWN_ABSENT = {
     "evil.py": "hypothetical attacker file in the ADR-002 threat-model proof-of-concepts",
     "scripts/evil.py": "hypothetical attacker file in the ADR-002 threat-model proof-of-concepts",
     "scripts/profile_schema.py": "proposed in docs/internal/prepare-data-design.md, not built",
+    # Proposed in the test-container plan (2026-08-25), not built. A plan naming what it
+    # intends to add is not the same defect as a doc pointing at something deleted.
+    "scripts/installer_app.py": (
+        "proposed in docs/internal/plan-installer-tui-2026-08-25.md, not built"
+    ),
+    "compose.yml": "proposed in docs/internal/plan-test-container-2026-08-25.md, not built",
+    "armed.sh": "proposed in docs/internal/plan-test-container-2026-08-25.md, not built",
+    "Dockerfile.suite": "proposed in docs/internal/plan-test-container-2026-08-25.md, not built",
+    "Dockerfile.fresh": "proposed in docs/internal/plan-test-container-2026-08-25.md, not built",
     "ts002_layering.py": "illustrative deliverable name inside an example QA handover",
     "driver.md": "the `driver-<name>.md` naming pattern, not a file",
     "docs/persona-anchor.md": "ADR-005 offers it as an alternative source; the guide is used",
+    "docs/internal/poc-runtime-boundary.md": (
+        "the runtime-boundary POC report lives on the local-only poc/runtime-boundary "
+        "branch (2026-08-20 owner decision: architecture exploration kept off the public "
+        "remote); the backlog entry cites it deliberately"
+    ),
+    "docs/internal/token-optimisation-plan-2026-08-18.md": (
+        "local-only planning doc (gitignored 2026-08-18, owner decision) - present on the dev "
+        "box, absent in clones"
+    ),
+    "docs/internal/ai-runtime-economics-audit-2026-08.md": (
+        "local-only planning doc (gitignored 2026-08-18, owner decision)"
+    ),
+    "docs/internal/prompt-inventory-baseline-2026-08.md": (
+        "local-only planning doc (gitignored 2026-08-18, owner decision)"
+    ),
+    # 2026-09-12 audit: CI had been red on dev since 2026-08-30 because these six resolve on
+    # the dev box (the files exist on disk) and nowhere else. Each is absent from a clone by
+    # decision, not by accident, so they are recorded here instead of being un-cited.
+    "docs/adr/ADR-002-safety-hook-threat-model.md": (
+        "docs/adr/ is gitignored (2026-08-13 owner decision); cited by CLAUDE.md and the "
+        "security-audit skill as the threat-model authority, present on the dev box only"
+    ),
+    "docs/adr/ADR-005-persona-reanchoring-hook.md": (
+        "docs/adr/ is gitignored (2026-08-13 owner decision); present on the dev box only"
+    ),
+    "../../adr/ADR-014-persistent-guard-daemon.md": (
+        "docs/adr/ is gitignored (2026-08-13 owner decision); relative cite from the "
+        "adr-014 spike README, present on the dev box only"
+    ),
+    "docs/internal/research-review-2026-09-02.md": (
+        "local-only internal review (gitignored 2026-09-02, owner decision)"
+    ),
+    "windows-test-vm-access.md": (
+        "homelab access notes (gitignored 2026-08-15, owner decision); cited from "
+        "docs/internal/README.md by design"
+    ),
+    # Proposed by the 2026-09-12 audit's module-split plan (backlog item 7), not built.
+    "scripts/alias_template.py": "proposed in docs/internal/backlog-2026-08-20.md item 7, not built",
+    "docs/internal/independent-audit-2026-09-12/report.html": (
+        "local-only audit workspace (gitignored 2026-09-12); backlog item 6 cites its page"
+    ),
+    "installer_settings.py": "proposed in docs/internal/backlog-2026-08-20.md item 7, not built",
+    "dashboard-ui/dist/index.html": (
+        "build output of `npm run build` in dashboard-ui/, never tracked; the dashboard "
+        "skill names it as the file the build produces"
+    ),
 }
 
 _SCAN_ROOTS = ("docs", ".claude", "evals")
@@ -144,10 +217,33 @@ _SCAN_FILES = ("CLAUDE.md", "README.md", "CONTRIBUTING.md", "SECURITY.md")
 # that makes it worth keeping.
 _SKIP_PARTS = (
     "/runs/",
+    # Kept golden runs (step 5.1) are saved runs too: a transcript names the files of its
+    # sandbox, which do not exist here.
+    "/golden-runs/",
     "/cases/",
     "/node_modules/",
     "/__pycache__/",
     "/demos/transcripts/",
+    # Local-only audit workspaces (gitignored): the per-lane findings quote paths from the
+    # code under review and from hypotheticals, and are a record, not the prompt surface.
+    "/independent-audit-",
+    # Same treatment for the local-only framework review of 2026-09-13 (review, plan,
+    # challenge): a plan cites files it proposes, which do not exist until it is executed.
+    "/framework-review-",
+    # The changelog's moved narrative and archive (2026-09-14, step 6.4): a verbatim record of
+    # past releases citing apply scripts and files that have since been deleted, exactly like a
+    # transcript. CHANGELOG.md itself was never scanned; its history keeps that treatment.
+    "/releases/archive-",
+    "/releases/unreleased-notes-",
+    # docs/internal/ is local-only (gitignored) and holds dated reviews, briefings and working
+    # plans that cite scripts and files as they were on the day; CI never sees the folder.
+    "/docs/internal/",
+    # Release notes and eval baselines are dated records too (step 3.6, 2026-09-14): they name
+    # the apply scripts and files of their day, which the single apply script has replaced.
+    "/docs/releases/",
+    "/evals/eval-baseline-",
+    "/evals/artifact-review-",
+    "/docs/adr/",  # local-only decision records (owner ruling 2026-08-29); CI never sees them
 )
 
 
@@ -157,7 +253,13 @@ def _scanned_files(root: Path) -> list[Path]:
         base = root / directory
         if not base.is_dir():
             continue
-        files += [p for p in base.rglob("*.md") if not any(part in str(p) for part in _SKIP_PARTS)]
+        # as_posix(): on Windows str(p) carries backslashes and none of the "/x/" skip parts
+        # match, so transcripts and case fixtures got scanned there and nowhere else (first
+        # Windows CI run after the 2026-09-12 audit: seven "unresolved" references, all from
+        # files this list exists to skip).
+        files += [
+            p for p in base.rglob("*.md") if not any(part in p.as_posix() for part in _SKIP_PARTS)
+        ]
     return sorted(files)
 
 
@@ -222,7 +324,16 @@ def find_orphans(root: Path = REPO_ROOT) -> list[str]:
             referenced.add(Path(ref).name)
     orphans = []
     for path in sorted((root / "docs").rglob("*.md")):
-        if any(part in str(path) for part in _SKIP_PARTS):
+        if any(part in path.as_posix() for part in _SKIP_PARTS):
+            continue
+        # Templates are runtime inputs: prompts name them and the artifacts rendered from them
+        # carry the same basenames, which is why their citations fall under _RUNTIME_PARTS and
+        # never count as references. They are listed in docs/README.md; an unlisted one is a
+        # docs-index gap, not an orphan (2026-09-13 framework review, step 6.6).
+        if "/docs/templates/" in path.as_posix():
+            continue
+        # Local-only folders (gitignored) are indexed by their own README; CI never sees them.
+        if "/docs/internal/" in path.as_posix() or "/docs/adr/" in path.as_posix():
             continue
         if path.name not in referenced:
             orphans.append(str(path.relative_to(root)))
@@ -232,12 +343,21 @@ def find_orphans(root: Path = REPO_ROOT) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            # reconfigure() is real on the TextIOWrapper CPython normally hands back, but
+            # not on every object sys.stdout/stderr can statically be (a redirected stream
+            # under a test runner, e.g.) - the AttributeError below is the actual guard.
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except (AttributeError, ValueError, OSError):
             pass
     ap = argparse.ArgumentParser(description="Check the framework's internal references resolve.")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--orphans", action="store_true", help="also list unreferenced docs")
+    ap.add_argument(
+        "--strict-orphans",
+        action="store_true",
+        help="with --orphans: exit 1 when any doc is unreferenced (CI, 2026-09-13 step 6.6); "
+        "link it from docs/README.md or the index of its own folder",
+    )
     args = ap.parse_args(argv)
 
     findings, total = check()
@@ -260,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nunreferenced docs: {len(orphans)}")
         for o in orphans:
             print(f"  {o}")
+    if args.orphans and args.strict_orphans and orphans:
+        return 1
     return 1 if findings else 0
 
 

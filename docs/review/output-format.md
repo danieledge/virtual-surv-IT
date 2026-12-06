@@ -13,7 +13,7 @@ The single canonical format for every team review (`code-reviewer`, the dimensio
 
 - **Console** → a clean, glanceable **scoreboard** (below). Never a wall of tables.
 - **Artifact** → the full findings, diffs and evidence, written to
-  `artifacts/<slug>/REVIEW-<slug>.md` (the engagement workspace, ADR-010) and rendered to `.html`. **Artifact-first**: detail goes to the
+  `VSIT/engagements/<slug>/REVIEW-<slug>.md` (the engagement workspace, ADR-010) and rendered to `.html`. **Artifact-first**: detail goes to the
   file, the terminal gets the scoreboard + a pointer.
 
 ## Console scoreboard (the ONLY thing shown by default)
@@ -32,7 +32,7 @@ Review - <target>            (deep · audit mode)
 Found 21 · Reported 14 · Filtered 7
 Disposition: ✅ 4 fixed · 🔴 2 open · ⚖️ 1 accepted    ← only after a fix/re-review loop
 Verdict: ❌ not yet - 2 criticals still OPEN (see artifact)
-→ Full findings + fixes: artifacts/<slug>/REVIEW-<slug>.md  (.html rendered)
+→ Full findings + fixes: VSIT/engagements/<slug>/REVIEW-<slug>.md  (.html rendered)
 ```
 
 Then **offer to expand, don't dump** - via the question tool: *"Show full findings inline, the
@@ -81,19 +81,44 @@ the terminal only ever sees the scoreboard.)
 ## Artifact sections
 
 > **Findings are structured data, rendered - not hand-authored (0.23.0+).** The source of truth is a
-> **findings pack** (`artifacts/data/findings-<slug>.jsonl`, schema `docs/review/findings-schema.json`,
+> **findings pack** (`VSIT/engagements/data/findings-<slug>.jsonl`, schema `docs/review/findings-schema.json`,
 > exemplar `gold-findings.jsonl`); the canonical `REVIEW-<slug>.md` is produced from it by
 > `render_findings` - the layout below is what that renderer emits, and the field descriptions here
 > are the pack's fields. **`code-reviewer` returns findings in the pack's JSON shape**; the PM writes
-> the pack (post-challenge) to `artifacts/data/` and runs **`<python> -m scripts.check_artifacts --fix`**
+> the pack (post-challenge) to `VSIT/engagements/data/` and runs **`<python> -m scripts.check_artifacts --fix`**
 > (allow-listed; it validates the pack → `FINDINGS-INVALID` if a field is missing, then renders the
 > report + `.html`). This is what makes format drift impossible - the model supplies field *values*,
 > the renderer owns the *format*. Do not hand-author a findings report when a pack can be produced.
 
+### Rendered section order (what `render_findings` emits)
+
+Title + provenance banner → Contents (`[TOC]`) → **Executive summary** → **Scoreboard** →
+**Findings at a glance** → Method (if any) → 🔬 Tooling coverage (if any) → **Findings**
+(worst-first detail) → 🔵 Developer guidance → Limitations & residual risk → Disposition tally.
+The two scannability sections below sit before the detail so a reader sees the whole shape and
+the priority first, the way GitHub code scanning, SonarQube and a security-report summary table
+all lead with a per-finding list.
+
+- **Scoreboard.** The per-severity counts, then - when the pack carries them - a prominent
+  **`Found N · Reported R · Filtered F`** transparency line and the free-text **scoring &
+  filtering** note (who scored, and *why* each filtered item was set aside). The numbers come
+  from the pack's explicit `found`/`reported`/`filtered` integers, or are recovered from the
+  standardised `scoring` line when only that is present. A pack that never scored shows neither.
+- **Findings at a glance.** A **fix-first** line (the still-open Critical/Warning findings in
+  remediation-priority order - highest severity then highest confidence, since worst-first by
+  severity answers *how bad*, not *what to fix first*), then a one-row-per-finding index table
+  (id linking to the full entry · severity chip · title · location · confidence · disposition,
+  plus **Tags** and **Fix effort** columns only when some finding supplies them), then a
+  severity/basis/disposition **legend**. Skipped entirely on an empty pack.
+
 Every reported finding carries: `file:line`, a **confidence** score (`docs/code-review-method.md`),
 the **standard/tool** cited, an **evidence basis** (📊 measured / 🧠 inferred - never conflate),
 a plain-language **Problem** explanation, a one-line **Impact if unaddressed**, and a concrete
-**`diff`-style fix + "why this works."**
+**`diff`-style fix + "why this works."** Two **optional** per-finding fields render only when the
+pack supplies them, never fabricated: **`tags`** (machine-filterable taxonomy - `CWE-89`,
+`OWASP A03:2021`, a rule id - shown as a Tags line and column; the cited `standard` stays the
+authoritative reference) and **`effort`** (a fix-size / remediation-effort estimate such as `S` /
+`M` / `~15 min`, shown on the disposition line and in the table).
 
 > **Every finding uses these five named fields - the same five, in this order, each on its own
 > line, every finding. Print the field _names_, not C-words:**
@@ -153,8 +178,21 @@ guidance block under the exact heading `## 🔵 Developer guidance - improving f
 developer-friendly guidance on the *original coding style overall* (patterns, structure,
 naming, testing/docs habits) and how the author could improve next time. **Scale it to the change:** 2-4 points for a substantial review,
 but a single plain sentence is fine on a trivial diff - don't manufacture filler. If the code is
-genuinely strong, say so and name what's done well. The point is the developer always leaves with
+strong, say so and name what's done well. The point is the developer always leaves with
 something to learn, not just a pass/fail.
+
+**No code in scope? Say so - never invent developer notes.** "Mandatory" here means the
+heading is always present, not that coding advice must always be written. A review-shaped
+artifact is anything with a `## Findings` section, and plenty of those carry no code at all:
+a false-positive investigation, a data-quality assessment, a threshold review, a policy or
+control-mapping analysis. For those, the section is **one line stating that it does not
+apply and why** - "Not applicable: this analysis reviewed alert output, no code in scope."
+Then stop. Manufacturing style advice for a deliverable with no author and no source is
+noise dressed as diligence, it invites a reader to act on invented guidance, and it is
+exactly the "assume every task is a detection rule" habit the handbook warns against
+(2026-08-21 live report: an analysis engagement produced developer notes for work that
+involved no code). If there IS code but the review found nothing to say about its style,
+that is the "strong" case above - a different answer, written differently.
 
 ### 🧑‍💻 Prompting guidance - *only when AI-assisted / "vibe-coded" AND findings were raised*
 Include this section **only if** (a) the author said at intake the code was AI-generated/vibe-coded,
@@ -184,7 +222,7 @@ work next time, e.g.:
 ### 🔇 Filtered (transparency - counts, not findings)
 | Reason | Count |
 |--------|-------|
-| Pre-existing (not in diff) | |
+| Pre-existing (not in diff) - *seen and filtered only; files never opened are not counted here, they belong in Limitations* | |
 | Below confidence threshold | |
 | Linter/formatter territory | |
 | Silenced by comment | |
@@ -210,6 +248,19 @@ What this review did **not** do, stated plainly: paths/modules out of scope, sta
 and any residual risk the reader accepts by relying on this review. A governance or audit
 reviewer reads this section first; a review with an empty limitations section reads as
 overclaiming, not as thorough.
+
+**Open it with the SCOPE sentence whenever the review excluded anything** (2026-08-20 - the
+never-filter promise is scope-bounded, `docs/code-review-method.md` §Never filter):
+
+> This review covered *&lt;the uncommitted diff, 12 files&gt;*. **Not examined:** the other
+> *&lt;180&gt;* files in this repository. Anything existing only in unchanged code - including a
+> pre-existing secret, PII in a fixture, an undocumented threshold or a broken
+> alert→logic→obligation trace - would not have been seen, because those files were never
+> read: the never-filter rule for regulated findings applies to what was **read**, not to what
+> existed. Re-run at whole-target scope to close that gap.
+
+Omit it only when nothing was excluded (a whole-target pass). It complements the provenance
+block below rather than duplicating it: provenance covers non-determinism, this covers reach.
 
 **Close this section with the standing run-provenance statement** (verbatim; the same block the
 templates in `docs/templates/` carry, so a review and a delivery report say the same thing):

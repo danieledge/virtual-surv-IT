@@ -16,14 +16,18 @@ from __future__ import annotations
 
 import json
 import shutil
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from _staging import launcher_copy  # staged copy while pending, else live (step 3.6)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-LAUNCHER = REPO_ROOT / "scripts" / "staged_hooks" / "run-guard.sh"
+LAUNCHER = (
+    launcher_copy()
+)  # a copy off the .claude/hooks/ path, steered by env like the staged copy was
 LIVE_LAUNCHER = REPO_ROOT / ".claude" / "hooks" / "run-guard.sh"
 NOOP_TARGET = REPO_ROOT / ".claude" / "hooks" / "guard-raw-data.py"
 
@@ -52,7 +56,14 @@ def test_first_call_writes_the_cache(tmp_path):
     assert _run(proj).returncode == 0
     cache = proj / ".claude" / ".guard-interpreter"
     assert cache.is_file()
-    assert cache.read_text(encoding="utf-8").strip() in ("python3", "python", "py")
+    # F6 (2026-08-26): the cache holds the RESOLVED PATH, not the bare name - the
+    # fast path re-runs `command -v` on this value every call, and resolving a bare
+    # name walks the whole PATH (an SMB timeout per tool call on a stale corporate
+    # PATH). What matters is still WHICH interpreter was chosen, so assert on the
+    # basename rather than loosening the check.
+    _cached = cache.read_text(encoding="utf-8").strip()
+    assert os.path.isabs(_cached), f"cache must hold a resolved path, got {_cached!r}"
+    assert os.path.basename(_cached).replace(".exe", "") in ("python3", "python", "py")
 
 
 def test_second_call_reuses_the_cache_without_re_executing_others(tmp_path):
@@ -77,7 +88,10 @@ def test_stale_cache_falls_back_to_the_full_probe(tmp_path):
     proc = _run(proj)
     assert proc.returncode == 0
     cache = proj / ".claude" / ".guard-interpreter"
-    assert cache.read_text(encoding="utf-8").strip() != "definitely-not-a-real-interpreter"
+    assert (
+        os.path.basename(cache.read_text(encoding="utf-8").strip())
+        != "definitely-not-a-real-interpreter"
+    )
 
 
 def test_guard_stdin_and_exit_code_pass_through_unchanged(tmp_path):
@@ -106,7 +120,7 @@ def _run_with_env(project_dir: Path, extra_env: dict, path_prefix: Path | None =
 
 def _fake_interpreter_bin_dir(tmp_path: Path) -> Path:
     """python3/python/py all copies of the REAL interpreter, so every candidate the
-    launcher tries genuinely passes the version check and can exec the guard for real -
+    launcher tries passes the version check and can exec the guard for real -
     which of the three gets cached then reveals the probe ORDER, not just correctness."""
     import shutil as _shutil
 
@@ -129,7 +143,14 @@ def test_probe_order_tries_python3_first_off_windows(tmp_path):
     proc = _run_with_env(proj, {"OS": ""}, path_prefix=bindir)
     assert proc.returncode == 0
     cache = proj / ".claude" / ".guard-interpreter"
-    assert cache.read_text(encoding="utf-8").strip() == "python3"
+    # F6 (2026-08-26): the cache holds the RESOLVED PATH, not the bare name - the
+    # fast path re-runs `command -v` on this value every call, and resolving a bare
+    # name walks the whole PATH (an SMB timeout per tool call on a stale corporate
+    # PATH). What matters is still WHICH interpreter was chosen, so assert on the
+    # basename rather than loosening the check.
+    _cached = cache.read_text(encoding="utf-8").strip()
+    assert os.path.basename(_cached).replace(".exe", "") == "python3"
+    assert os.path.isabs(_cached)
 
 
 def test_probe_order_skips_python3_first_on_windows(tmp_path):
@@ -141,7 +162,14 @@ def test_probe_order_skips_python3_first_on_windows(tmp_path):
     proc = _run_with_env(proj, {"OS": "Windows_NT"}, path_prefix=bindir)
     assert proc.returncode == 0
     cache = proj / ".claude" / ".guard-interpreter"
-    assert cache.read_text(encoding="utf-8").strip() == "python"
+    # F6 (2026-08-26): the cache holds the RESOLVED PATH, not the bare name - the
+    # fast path re-runs `command -v` on this value every call, and resolving a bare
+    # name walks the whole PATH (an SMB timeout per tool call on a stale corporate
+    # PATH). What matters is still WHICH interpreter was chosen, so assert on the
+    # basename rather than loosening the check.
+    _cached = cache.read_text(encoding="utf-8").strip()
+    assert os.path.basename(_cached).replace(".exe", "") == "python"
+    assert os.path.isabs(_cached)
 
 
 # --- CLAUDE_PLUGIN_ROOT vs CLAUDE_PROJECT_DIR: project state must never resolve under
@@ -221,7 +249,7 @@ def test_guard_daemon_preference_resolves_under_project_dir_not_plugin_root(tmp_
 # frequency code path in the whole guard system, partly to this fast path forking `cat` just
 # to read one cached line. `read` is a builtin - same result, zero forks. These tests prove
 # the fix is behaviourally identical (still reads and uses the cached interpreter correctly)
-# AND that the fork is genuinely gone (a `cat` shadowed onto PATH must never be invoked).
+# AND that the fork is gone (a `cat` shadowed onto PATH must never be invoked).
 
 DAEMON_TARGET = "bash_hook_dispatcher.py"  # one of run-guard.sh's six daemon-servable basenames
 

@@ -113,7 +113,7 @@ def large_genuine_session(seed: int = 1) -> list[OrderEvent]:
         events.append(_new(ts, oid, side, TYPICAL_QTY))
         events.append(_fill(ts + rng.randint(200, 500), oid, side, TYPICAL_QTY))
 
-    # Outsized order that genuinely executes in full (fill_ratio = 1.0).
+    # Outsized order that executes in full (fill_ratio = 1.0).
     ts += 1000
     events.append(_new(ts, "BIG_FILLED", Side.BUY, TYPICAL_QTY * 8))
     events.append(_fill(ts + 600, "BIG_FILLED", Side.BUY, TYPICAL_QTY * 8))
@@ -180,7 +180,9 @@ def main() -> None:
 
     events = _KINDS[args.kind](seed=args.seed)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(_to_jsonl(events))
+    # Explicit encoding: without it Windows writes cp1252 and the JSONL stops being
+    # readable by everything downstream that (correctly) assumes UTF-8.
+    args.out.write_text(_to_jsonl(events), encoding="utf-8")
     print(f"Wrote {len(events)} synthetic events ({args.kind}) -> {args.out}")
 
 

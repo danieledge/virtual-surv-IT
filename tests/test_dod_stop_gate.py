@@ -35,9 +35,7 @@ def _stamped_run(run_fn, monkeypatch, capsys, payload: dict):
     if cwd:
         art = Path(cwd) / "artifacts"
         if art.is_dir():
-            (art / ".team-session.json").write_text(
-                json.dumps({"session": _SID}), encoding="utf-8"
-            )
+            (art / ".team-session.json").write_text(json.dumps({"session": _SID}), encoding="utf-8")
     return run_fn(monkeypatch, capsys, payload)
 
 
@@ -224,7 +222,9 @@ def test_only_blocked_workspaces_stay_silent(tmp_path, monkeypatch, capsys):
 def _load_staged_gate():
     import importlib.util
 
-    path = Path(__file__).resolve().parents[1] / "scripts" / "staged_hooks" / "dod_stop_gate.py"
+    from _staging import staged_or_live
+
+    path = staged_or_live("dod_stop_gate.py")  # staged copy while pending, else live (step 3.6)
     spec = importlib.util.spec_from_file_location("staged_dod_stop_gate", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -290,9 +290,7 @@ def _owned_setup(tmp_path, marker_session: str):
     (art / ".active-engagement.json").write_text(
         json.dumps({"slug": "previous", "session": marker_session}), encoding="utf-8"
     )
-    (art / ".team-session.json").write_text(
-        json.dumps({"session": "sess-mine"}), encoding="utf-8"
-    )
+    (art / ".team-session.json").write_text(json.dumps({"session": "sess-mine"}), encoding="utf-8")
     return art
 
 
@@ -319,7 +317,9 @@ def test_another_sessions_active_pack_gets_no_fix_list(tmp_path, monkeypatch, ca
     reason = decision["reason"]
     assert "do NOT fix" in reason
     assert "AUTO-FIX" not in reason
-    assert "finding(s):" in reason  # summarised
+    # 2026-08-18 tightening: COUNT only - no per-pack lines, no finding codes
+    assert "open engagement(s)/area(s)" in reason
+    assert "finding(s):" not in reason  # no per-pack summaries either
     assert "expected" not in reason  # no finding BODIES (schema detail text)
 
 
@@ -332,18 +332,312 @@ def test_own_sessions_active_pack_keeps_the_fix_list(tmp_path, monkeypatch, caps
     reason = json.loads(out)["reason"]
     assert "AUTO-FIX" in reason  # the fix-list applies - this session owns the pack
     assert "[previous]" in reason
-    # ...but the SIBLING pack is still summarised, never pasted in full
-    assert "[sibling]" in reason
-    assert "finding(s):" in reason
+    # ...and the SIBLING pack is a COUNT only (2026-08-18): never listed, never coded
+    assert "[sibling]" not in reason
+    assert "not this session's scope" in reason
 
 
 def test_legacy_marker_without_session_keeps_old_behaviour(tmp_path, monkeypatch, capsys):
     art = _owned_setup(tmp_path, marker_session="ignored")
-    (art / ".active-engagement.json").write_text(
-        json.dumps({"slug": "previous"}), encoding="utf-8"
-    )
+    (art / ".active-engagement.json").write_text(json.dumps({"slug": "previous"}), encoding="utf-8")
     rc, out = _run_staged(
         monkeypatch, capsys, {"session_id": "sess-mine", "cwd": str(tmp_path)}, tmp_path
     )
     assert rc == 0
     assert "AUTO-FIX" in json.loads(out)["reason"]
+
+
+# --- W-6 (2026-09-12 audit): self-serve suppression, and the give-up ceiling -------------
+
+
+_W6_SID = "sess-w6"
+
+
+def _w6_project(tmp_path: Path) -> Path:
+    """A REAL pack (built by engagement_state, so its own validator is satisfied) carrying
+    one stable, unchanging DoD finding.
+
+    A hand-written stub pack would do for the gate's read path, but not here: the W-6
+    ceiling is counted in hook-written log notes, and `log-note` refuses to mutate a state
+    file that does not validate - so a stub would silently never count."""
+    from scripts import engagement_state as es
+
+    pack = tmp_path / "artifacts" / "eng"
+    assert es.main(["init", "--slug", "eng", "--title", "W-6", "--dir", str(pack)]) == 0
+    (pack / "NOTES.md").write_text("# notes\n", encoding="utf-8")
+    assert es.main(["add-artifact", "NOTES.md", "--title", "Notes", "--dir", str(pack)]) == 0
+    (tmp_path / "artifacts" / ".team-session.json").write_text(
+        json.dumps({"session": _W6_SID}), encoding="utf-8"
+    )
+    return pack
+
+
+def _w6_run(monkeypatch, capsys, tmp_path: Path):
+    # Drain first: the fixture's own engagement_state/render_html calls print "wrote ..."
+    # to stdout, and this hook's whole contract is that stdout carries the block decision
+    # and nothing else - leftover setup chatter would be read as part of it.
+    capsys.readouterr()
+    staged = _load_staged_gate()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO(json.dumps({"session_id": _W6_SID, "cwd": str(tmp_path)}))
+    )
+    rc = staged.main()
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err
+
+
+def _w6_log(pack: Path) -> str:
+    return json.dumps(
+        json.loads((pack / "engagement-state.json").read_text(encoding="utf-8")).get("log") or []
+    )
+
+
+def test_w6_a_claimed_suppression_does_not_silence_an_unresolved_finding(
+    tmp_path, monkeypatch, capsys
+):
+    """The whole W-6 finding: `dod-nudged:<hash>` is a deterministic hash of the printed
+    findings, so recording it needed none of the work it claimed. The findings reported
+    here come from a check that just ran, so a marker on THIS hash means they are still
+    open - the gate must block anyway and say the note did not match reality."""
+    from scripts import engagement_state as es
+
+    pack = _w6_project(tmp_path)
+    staged = _load_staged_gate()
+    from scripts import check_artifacts as ca
+
+    findings = [f"[eng] {f}" for f in ca.check(pack)]
+    digest = staged._findings_hash(findings)
+    assert es.main(["log-note", f"dod-nudged:{digest}", "--dir", str(pack)]) == 0
+
+    rc, out, _err = _w6_run(monkeypatch, capsys, tmp_path)
+    assert rc == 0
+    reason = json.loads(out)["reason"]
+    assert "STILL reports the same findings" in reason
+    assert "MISSING-HTML" in reason
+
+
+def test_w6_the_gate_gives_up_after_three_blocks_and_records_it(tmp_path, monkeypatch, capsys):
+    """A finding nobody can clear must not nudge forever. Three blocks, then a warning on
+    stderr (no block decision, so the turn can end) and DOD-GATE-EXHAUSTED in the log, so
+    a gate that went quiet is distinguishable from a gate that was satisfied."""
+    pack = _w6_project(tmp_path)
+
+    for expected_blocks in (1, 2, 3):
+        rc, out, err = _w6_run(monkeypatch, capsys, tmp_path)
+        assert rc == 0
+        assert json.loads(out)["decision"] == "block"
+        assert err == ""
+        # The count is kept in the pack's own log by the hook, never by the model, and
+        # never printed in the reason (the reason must stay identical between stops).
+        assert _w6_log(pack).count("dod-gate-block:") == expected_blocks
+
+    rc, out, err = _w6_run(monkeypatch, capsys, tmp_path)
+    assert rc == 0
+    assert out == "", "the gate must stop BLOCKING once exhausted, so the turn can end"
+    assert "DOD-GATE-EXHAUSTED recorded" in err
+    assert "DOD-GATE-EXHAUSTED" in _w6_log(pack)
+
+
+def test_w6_exhausted_is_recorded_once_not_on_every_later_stop(tmp_path, monkeypatch, capsys):
+    pack = _w6_project(tmp_path)
+    for _ in range(6):
+        _w6_run(monkeypatch, capsys, tmp_path)
+    assert _w6_log(pack).count("DOD-GATE-EXHAUSTED") == 1
+
+
+def test_w6_actually_clearing_the_finding_ends_the_nudges(tmp_path, monkeypatch, capsys):
+    """The other direction, and the only one that should ever silence the gate: fix the
+    finding and the next stop is silent - no block, no warning, nothing recorded."""
+    pack = _w6_project(tmp_path)
+    rc, out, _err = _w6_run(monkeypatch, capsys, tmp_path)
+    assert json.loads(out)["decision"] == "block"
+
+    # Render the missing sibling the same way the fix-list tells the model to.
+    from scripts import render_html
+
+    render_html.render_file(pack / "NOTES.md")
+    rc, out, err = _w6_run(monkeypatch, capsys, tmp_path)
+    assert rc == 0
+    assert out == "" and err == ""
+
+
+def test_w6_after_exhaustion_new_findings_still_surface_as_a_warning(tmp_path, monkeypatch, capsys):
+    """The ceiling is per ENGAGEMENT, so a later finding does not re-arm the block - but it
+    must still be SEEN. The degraded warning keeps printing the current findings at every
+    stop, so drift after a give-up is surfaced rather than swallowed."""
+    from scripts import engagement_state as es
+
+    pack = _w6_project(tmp_path)
+    for _ in range(4):
+        _w6_run(monkeypatch, capsys, tmp_path)
+
+    (pack / "SECOND.md").write_text("# second\n", encoding="utf-8")
+    assert es.main(["add-artifact", "SECOND.md", "--title", "Second", "--dir", str(pack)]) == 0
+    rc, out, err = _w6_run(monkeypatch, capsys, tmp_path)
+    assert rc == 0
+    assert out == "", "exhausted means no more blocking, whatever the findings are"
+    assert "SECOND.md" in err, "the new finding must still be printed in the warning"
+
+
+# ---- 2026-09-14 live report: the marker home is the pack the findings came from
+
+
+def test_marker_home_is_the_contributing_pack_not_the_first_gated_one(tmp_path):
+    staged = _load_staged_gate()
+    first, second = tmp_path / "alpha", tmp_path / "vrtsrv-13"
+    gated = [("alpha", first), ("vrtsrv-13", second)]
+    # Only the second pack contributed findings: it is the home, whatever the order.
+    assert staged.marker_home(gated, [("vrtsrv-13", second)], None) == ("vrtsrv-13", second)
+    # Several contributed and one is ACTIVE: the active one.
+    assert staged.marker_home(gated, gated, "vrtsrv-13") == ("vrtsrv-13", second)
+    # Several contributed, none active: the first contributing (the old rule, narrowed).
+    assert staged.marker_home(gated, gated, None) == ("alpha", first)
+    # Nothing contributed (project-level findings only): the old rule, unchanged.
+    assert staged.marker_home(gated, [], None) == ("alpha", first)
+    assert staged.marker_home([("", tmp_path), *gated], [], None) == ("", tmp_path)
+
+
+def test_two_open_engagements_the_remediation_names_the_pack_with_the_findings(
+    tmp_path, monkeypatch, capsys
+):
+    """VRTSRV-13, 2026-09-14: findings belonged to one pack, the hook hardcoded the first
+    gated slug in the command it printed, the block note landed in that other pack's log,
+    and the next stop escalated against a pack a direct check found clean. Now the slug in
+    the command, the note and the marker check all follow the findings."""
+    from scripts import engagement_state as es
+
+    art = tmp_path / "artifacts"
+    clean = art / "alpha-clean"
+    dirty = art / "vrtsrv-13"
+    for slug, pack in (("alpha-clean", clean), ("vrtsrv-13", dirty)):
+        assert es.main(["init", "--slug", slug, "--title", slug, "--dir", str(pack)]) == 0
+    (dirty / "NOTES.md").write_text("# notes\n", encoding="utf-8")  # MISSING-HTML on this pack
+    assert es.main(["add-artifact", "NOTES.md", "--title", "Notes", "--dir", str(dirty)]) == 0
+    (art / ".team-session.json").write_text(json.dumps({"session": _W6_SID}), encoding="utf-8")
+    # A stale suppression note on the CLEAN pack must not be read as a claim about the
+    # dirty one.
+    assert es.main(["log-note", "dod-nudged:0000000000000000", "--dir", str(clean)]) == 0
+    capsys.readouterr()
+    staged = _load_staged_gate()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO(json.dumps({"session_id": _W6_SID, "cwd": str(tmp_path)}))
+    )
+    assert staged.main() == 0
+    out = capsys.readouterr().out
+    decision = json.loads(out)
+    assert decision["decision"] == "block"
+    assert "engagement_state --slug vrtsrv-13 log-note" in decision["reason"]
+    assert "--slug alpha-clean" not in decision["reason"]
+    assert "the note claims was done" not in decision["reason"]
+    assert "dod-gate-block:" in _w6_log(dirty)
+    assert "dod-gate-block:" not in _w6_log(clean)
+
+
+# --- 2026-09-15 (ISRT): a CLOSED pack drifting after close must re-arm the gate for the
+# session's own ACTIVE engagement, and the persisted block note must carry a human-readable
+# excerpt, not just a hash + counter.
+
+_CLOSED_DRIFT_SID = "sess-closed-drift"
+
+
+def _close_cleanly(es, pack: Path, slug: str) -> None:
+    """A REAL close with nothing outstanding, so it stores a legitimate scan_fingerprint -
+    same recipe as test_engagement_state.py::test_set_status_closed_sets_date_clears_outstanding."""
+    assert es.main(["init", "--slug", slug, "--title", slug, "--dir", str(pack)]) == 0
+    assert es.main(["set-team", "Amara (BA)", "--dir", str(pack)]) == 0
+    (pack / f"engagement-summary-{slug}.txt").write_text(
+        f"Done.\n\n\U0001f916 Morgan\nPM & Orchestrator - Virtual Surveillance IT (AI agent)\n",
+        encoding="utf-8",
+    )
+    assert (
+        es.main(
+            [
+                "add-artifact",
+                f"engagement-summary-{slug}.txt",
+                "--title",
+                "Email",
+                "--final",
+                "--dir",
+                str(pack),
+            ]
+        )
+        == 0
+    )
+    assert es.main(["set-footprint", "--agents", "1", "--tokens", "10k", "--dir", str(pack)]) == 0
+    assert es.main(["set-status", "closed", "--verdict", "ready", "--dir", str(pack)]) == 0
+
+
+def test_closed_active_pack_reopens_gate_when_disk_moved_since_close(tmp_path, monkeypatch, capsys):
+    from scripts import engagement_state as es
+
+    art = tmp_path / "artifacts"
+    pack = art / "z1"
+    _close_cleanly(es, pack, "z1")
+    state_before = json.loads((pack / "engagement-state.json").read_text(encoding="utf-8"))
+    assert state_before["status"] == "closed" and state_before.get("scan_fingerprint")
+
+    # Post-close edit: add-artifact carries no closed-pack guard (that gap is real and
+    # deliberately NOT closed here - see the fix note) - a new FINAL .md (closed-status
+    # validation requires final, not interim) with no rendered .html sibling is registered
+    # after the close gate already ran and passed.
+    (pack / "NOTES.md").write_text("# late addition\n", encoding="utf-8")
+    assert (
+        es.main(
+            ["add-artifact", "NOTES.md", "--title", "Late notes", "--final", "--dir", str(pack)]
+        )
+        == 0
+    )
+
+    (art / ".active-engagement.json").write_text(
+        json.dumps({"slug": "z1", "session": _CLOSED_DRIFT_SID}), encoding="utf-8"
+    )
+    (art / ".team-session.json").write_text(
+        json.dumps({"session": _CLOSED_DRIFT_SID}), encoding="utf-8"
+    )
+    capsys.readouterr()
+    staged = _load_staged_gate()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(json.dumps({"session_id": _CLOSED_DRIFT_SID, "cwd": str(tmp_path)})),
+    )
+    assert staged.main() == 0
+    decision = json.loads(capsys.readouterr().out)
+    assert decision["decision"] == "block"
+    assert "MISSING-HTML" in decision["reason"]
+
+    # The persisted block note carries a readable excerpt, not just a hash + counter.
+    log = json.loads((pack / "engagement-state.json").read_text(encoding="utf-8"))["log"]
+    block_entries = [e for e in log if "dod-gate-block:" in str(e)]
+    assert block_entries, "no dod-gate-block: entry was persisted"
+    assert "MISSING-HTML" in str(block_entries[-1]), (
+        "the persisted marker is still just a hash + counter - the human-readable excerpt "
+        "did not make it into the log"
+    )
+
+
+def test_closed_pack_untouched_since_close_stays_silent(tmp_path, monkeypatch, capsys):
+    """The counterpart guard: a closed pack nobody touched since close must NOT re-arm -
+    only actual drift (fingerprint mismatch) does."""
+    from scripts import engagement_state as es
+
+    art = tmp_path / "artifacts"
+    pack = art / "z2"
+    _close_cleanly(es, pack, "z2")
+    (art / ".active-engagement.json").write_text(
+        json.dumps({"slug": "z2", "session": _CLOSED_DRIFT_SID}), encoding="utf-8"
+    )
+    (art / ".team-session.json").write_text(
+        json.dumps({"session": _CLOSED_DRIFT_SID}), encoding="utf-8"
+    )
+    capsys.readouterr()
+    staged = _load_staged_gate()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(json.dumps({"session_id": _CLOSED_DRIFT_SID, "cwd": str(tmp_path)})),
+    )
+    assert staged.main() == 0
+    assert capsys.readouterr().out == ""

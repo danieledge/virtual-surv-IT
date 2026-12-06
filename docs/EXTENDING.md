@@ -8,13 +8,25 @@ in the plugin.
 **The one hard rule up front: extensions are ADDITIVE ONLY** (ADR-009). Nothing here can
 waive a disclaimer, gate, guard or the code chain; close actions are offers you approve.
 
+**Two places to put one.** A PROJECT file (`VSIT/config/extensions.md`, everything below)
+says "this repo is different". An ORG file at `~/.config/virt-surv-it/team-extensions.md`
+says "this is how our organisation works", and applies to every project on the machine, so
+a compliance function with fifteen repositories writes its standard once instead of
+fifteen times. Resolution is **project over org**, merged per section: standing
+instructions and close actions CONCATENATE with the org's first, so both apply; the
+analyser registry and integrations MERGE BY NAME with the project winning a collision,
+which is what lets an org register the corporate scanner centrally while one project pins
+its own. Every entry carries its origin through to `show`, because an extension whose
+source is invisible is one nobody can debug. The additive-only rule binds both tiers
+equally.
+
 ---
 
 ## Step 1 - create the extensions contract
 
 ```bash
 mkdir -p docs
-cp <plugin>/docs/templates/team-extensions.md docs/team-extensions.md   # or copy from GitHub
+cp <plugin>/docs/templates/team-extensions.md VSIT/config/extensions.md   # or copy from GitHub
 ```
 
 Open it and delete every section you don't need yet. A minimal useful start:
@@ -55,7 +67,7 @@ python3 -m scripts.extensions add-tool --name cx \
 
 It upserts by name (rerun to update), refuses unsafe commands, and immediately tells you
 whether the binary resolves on PATH. Or hand-edit the same thing into
-`docs/team-extensions.md`:
+`VSIT/config/extensions.md`:
 
 ````markdown
 ## Analyser registry
@@ -90,8 +102,8 @@ During reviews the team now runs your tool for the security lens, and `replaces`
 findings are NOT degraded because bandit is absent. SARIF output flows through:
 
 ```bash
-python3 -m scripts.convert_sarif artifacts/<ws>/data/cx.sarif --slug <slug> --scope "src/"
-python3 -m scripts.validate_findings artifacts/<ws>/data/findings-<slug>.jsonl
+python3 -m scripts.convert_sarif VSIT/engagements/<ws>/data/cx.sarif --slug <slug> --scope "src/"
+python3 -m scripts.validate_findings VSIT/engagements/<ws>/data/findings-<slug>.jsonl
 ```
 
 Expected: a schema-valid findings pack, 📊 measured, rendered into the standard review.
@@ -123,7 +135,7 @@ Wire your MCP server once, in the project's `.mcp.json`:
 { "mcpServers": { "atlassian": { "command": "npx", "args": ["-y", "@atlassian/mcp-server"] } } }
 ```
 
-Then declare the steps as close actions in `docs/team-extensions.md`:
+Then declare the steps as close actions in `VSIT/config/extensions.md`:
 
 ```markdown
 ## Close actions
@@ -148,6 +160,13 @@ shows the harness permission prompt. Nothing runs silently, nothing runs mid-eng
 and publishing only ever touches the ✅ closed pack (no secrets, masked/synthetic rules
 travel with it).
 
+**Check the page content, not just that it published.** A live report (2026-09-22) found a
+Confluence update saying "Compliance confirmed X" - correct about the compliance-reviewer
+agent's own output, but readable as the real department having said it. Before approving the
+publish, confirm agent work is attributed to the 🤖-marked persona, never a bare
+Compliance/Legal/Risk/Audit subject (operating guide "Voice, names & console";
+`docs/templates/team-extensions.md` carries the same note where you configure this action).
+
 ## Step 5 - point agents at your reference sources
 
 - Files: check them into the project (`docs/vendor/xyz-kb/`) and add a standing
@@ -163,7 +182,7 @@ travel with it).
 
 | Symptom | Cause / fix |
 |---|---|
-| Extensions not mentioned at engage open | File must be `docs/team-extensions.md` in the WORKING project; run the Step 1 verify |
+| Extensions not mentioned at engage open | File must be `VSIT/config/extensions.md` in the WORKING project; run the Step 1 verify |
 | `EXTENSIONS-INVALID: ... metacharacters - REFUSED` | Registry command contains `; \| & $` etc. - make it plain argv; chain nothing |
 | Tool shows `MISSING on PATH` | Install it, or fix `probe` to the actual binary name |
 | Wrapper blocked by the execution gate | It's interpreter-wrapped: grant consent at intake, or add a `CST_COMPANY_ALLOW` prefix (Step 3) |

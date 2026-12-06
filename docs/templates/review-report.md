@@ -15,7 +15,7 @@
 > done, and a quick review in this skeleton is still short. The **opt-in governance extras**
 > (control mappings, model-validation opinions, ops runbook / change request, a split
 > artifact pack) are selected via the artifact menu, never assumed. Frame the output as
-> *structured so a model-governance or audit reviewer can consume it* - never as "SR 11-7 /
+> *structured so a model-governance or audit reviewer can consume it* - never as "SR 26-2 /
 > SS1/23 compliant" (whether surveillance code review falls in formal MRM scope is contested;
 > make no compliance claims).
 
@@ -45,6 +45,10 @@ anything) must change first.
 
 **Found N · Reported R · Filtered F** (depth: quick / deep · mode: change / audit)
 
+> The **rendered** report (`render_findings`) leads the Findings with a **Findings at a glance**
+> index - a fix-first order (open Critical/Warning by severity then confidence) and a one-row-per-
+> finding table linking to each entry - before the detail below. See `docs/review/output-format.md`.
+
 ## 2. Findings
 Confidence score per `docs/code-review-method.md` (Critical 95-100, Warning 80-94, Medium
 70-79 - deep only). **Each finding carries a plain-language Problem explanation, a one-line
@@ -59,7 +63,7 @@ filtered counts below).
 **Disposition summary:** _N_ fixed · _N_ open · _N_ accepted · _N_ deferred - so it's
 never ambiguous what was actioned. A not-yet verdict must list the Open items explicitly.
 
-### Critical (must fix)
+### 🔴 Critical (must fix)
 | # | File:line | Issue | Conf. | Basis | Standard / rule | Status |
 |---|-----------|-------|-------|-------|-----------------|--------|
 | 1 | `path:42` | ... | 97 | 📊 measured / 🧠 inferred | CWE-89 / OWASP ASVS V5 | Fixed (commit abc123) / Open |
@@ -71,11 +75,11 @@ never ambiguous what was actioned. A not-yet verdict must list the Open items ex
 > ```
 > *Why this works:* ...
 
-### Warnings (should fix)
+### 🟠 Warnings (should fix)
 | # | File:line | Issue | Conf. | Basis | Standard / rule | Recommended fix |
 |---|-----------|-------|-------|-------|-----------------|-----------------|
 
-### Medium *(deep review only)*
+### 🟡 Medium *(deep review only)*
 | # | File:line | Issue | Conf. | Basis | Standard / rule | Recommended fix |
 |---|-----------|-------|-------|-------|-----------------|-----------------|
 

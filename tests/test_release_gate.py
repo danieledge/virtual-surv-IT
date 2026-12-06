@@ -6,6 +6,7 @@ working tree."""
 from __future__ import annotations
 
 import json
+import os
 
 import scripts.release_gate as rg
 
@@ -77,8 +78,69 @@ def _repo(
 
 
 def _clean_tree(monkeypatch):
-    """No uncommitted prompt edits (the tmp repos are not git repos at all)."""
+    """No uncommitted prompt edits, no hook change since the bump (the tmp repos are not git
+    repos at all)."""
     monkeypatch.setattr(rg, "_git_dirty_paths", lambda paths, root=None: [])
+    monkeypatch.setattr(rg, "_git_hook_commits_since_version_bump", lambda root=None: [])
+
+
+def test_a_hook_change_after_the_last_bump_blocks_promotion(tmp_path, monkeypatch):
+    """Step 6.7: a guard that refuses something different must ship under a new version."""
+    repo = _repo(tmp_path, baseline="Scope: full\n")
+    _fresh(monkeypatch)
+    assert rg.gate(repo) == []
+    monkeypatch.setattr(
+        rg, "_git_hook_commits_since_version_bump", lambda root=None: ["abc1234", "def5678"]
+    )
+    findings = rg.gate(repo)
+    assert len(findings) == 1 and "plugin files changed after the last version bump" in findings[0]
+    assert "abc1234" in findings[0]
+    monkeypatch.setattr(rg, "_git_hook_commits_since_version_bump", lambda root=None: None)
+    assert any("git history unavailable" in f for f in rg.gate(repo))
+
+
+def test_hook_commits_are_measured_from_the_bump_commit_on_a_real_repo(tmp_path):
+    """Real git: a hook commit after the bump is listed; one in the bump commit itself is not."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            env={
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.com",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.com",
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": str(tmp_path),
+            },
+        )
+
+    git("init", "-q")
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude" / "hooks").mkdir(parents=True)
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "1.0.0"}')
+    (tmp_path / ".claude" / "hooks" / "g.py").write_text("v1\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "bump with hook")
+    assert rg._git_hook_commits_since_version_bump(tmp_path) == []
+    (tmp_path / ".claude" / "hooks" / "g.py").write_text("v2\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "hook change")
+    assert len(rg._git_hook_commits_since_version_bump(tmp_path)) == 1
+    # A skill or script counts too: every shipped file is behind the version number.
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "tool.py").write_text("x\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "script change")
+    assert len(rg._git_hook_commits_since_version_bump(tmp_path)) == 2
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "1.1.0"}')
+    git("add", "-A")
+    git("commit", "-q", "-m", "bump")
+    assert rg._git_hook_commits_since_version_bump(tmp_path) == []
 
 
 def test_missing_baseline_fails(tmp_path):
@@ -450,3 +512,99 @@ def test_standing_instruction_docs_age_a_baseline():
         "docs/code-review-method.md",
     ):
         assert path in rg._PROMPT_PATHS
+
+
+def test_later_cited_run_fail_overrides_earlier_pass(tmp_path, monkeypatch):
+    """2026-08-19 external audit 5B: the any-row-wins union let run A's PASS hide run B's
+    FAIL for the same case. Latest cited run wins now - a baseline declaring the case as a
+    raw pass must be flagged."""
+    _fresh(monkeypatch)
+    rerun_fail = "\n".join(
+        [
+            json.dumps(
+                {"run_id": "20260901T000000Z", "case": _CASES[0], "mode": "run", "passed": False}
+            )
+        ]
+    )
+    root = _repo(
+        tmp_path,
+        baseline="Scope: full\n",
+        verdict=_verdict(
+            verdict="pass",
+            cases_total=len(_CASES),
+            cases_passed_raw=len(_CASES),
+            cases_adjudicated_pass=0,
+            runs=f"{_RUN}, 20260901T000000Z",
+        ),
+        results=_results_log() + rerun_fail + "\n",
+    )
+    assert any("passing raw" in f for f in rg.gate(root)), (
+        "a later cited FAIL must not be hidden by an earlier PASS"
+    )
+
+
+def test_rescore_rows_never_count_toward_raw_passes(tmp_path, monkeypatch):
+    """A mode=rescore PASS on a case whose run row FAILED is adjudication evidence, not a
+    raw pass - declaring it raw must be flagged (the 0.35.0 baseline's own rescore row
+    demonstrated the inflation)."""
+    _fresh(monkeypatch)
+    fail_then_rescore = "\n".join(
+        [
+            json.dumps({"run_id": _RUN, "case": _CASES[0], "mode": "run", "passed": False}),
+            json.dumps({"run_id": _RUN, "case": _CASES[0], "mode": "rescore", "passed": True}),
+        ]
+        + [
+            json.dumps({"run_id": _RUN, "case": c, "mode": "run", "passed": True})
+            for c in _CASES[1:]
+        ]
+    )
+    root = _repo(
+        tmp_path,
+        baseline="Scope: full\n",
+        verdict=_verdict(
+            verdict="pass",
+            cases_total=len(_CASES),
+            cases_passed_raw=len(_CASES),
+            cases_adjudicated_pass=0,
+        ),
+        results=fail_then_rescore + "\n",
+    )
+    assert any("passing raw" in f for f in rg.gate(root)), (
+        "a rescore PASS must not inflate the raw count"
+    )
+
+
+# ------------------------------------------ 2026-09-13 framework review, step 5.10
+
+
+def test_declared_eval_spend_must_match_the_recorded_cost_of_the_cited_runs(tmp_path):
+    rows = (
+        "\n".join(
+            json.dumps(
+                {"run_id": _RUN, "case": case, "mode": "run", "passed": True, "cost_usd": 4.5}
+            )
+            for case in _CASES
+        )
+        + "\n"
+        + json.dumps(
+            {"run_id": _RUN, "case": _CASES[0], "mode": "rescore", "passed": True, "cost_usd": 4.5}
+        )
+        + "\n"
+    )
+    (tmp_path / "evals").mkdir()
+    (tmp_path / "evals" / "results.jsonl").write_text(rows, encoding="utf-8")
+    honest = _CLEAN_VERDICT.replace("```\n", "eval_spend_usd: 27.00\n```\n", 1)
+    assert not [
+        f for f in rg._corroboration_findings("b.md", honest, tmp_path) if "eval_spend_usd" in f
+    ]
+    understated = _CLEAN_VERDICT.replace("```\n", "eval_spend_usd: 9.00\n```\n", 1)
+    findings = rg._corroboration_findings("b.md", understated, tmp_path)
+    assert any("eval_spend_usd: 9.00 but the cited run(s) recorded 27.00" in f for f in findings)
+    garbage = _CLEAN_VERDICT.replace("```\n", "eval_spend_usd: lots\n```\n", 1)
+    assert any(
+        "is not a number" in f for f in rg._corroboration_findings("b.md", garbage, tmp_path)
+    )
+    # A block that declares no spend is not penalised (older baselines).
+    assert not [
+        f for f in rg._corroboration_findings("b.md", _CLEAN_VERDICT, tmp_path) if "spend" in f
+    ]

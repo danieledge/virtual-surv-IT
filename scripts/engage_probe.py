@@ -35,6 +35,26 @@ import sys
 import time
 from pathlib import Path
 
+
+def _vsit_paths():
+    """The layout resolver (VSIT migration), imported lazily.
+
+    Lazy because this file may run standalone from a bare clone where `scripts/` is not yet
+    on sys.path. Searches its own directory AND a sibling `scripts/`, because several of
+    these files also exist as staged copies under `scripts/staged_hooks/`."""
+    import sys as _sys
+
+    _here = Path(__file__).resolve().parent
+    for _candidate in (_here, _here.parent, _here.parent / "scripts"):
+        if (_candidate / "vsit_paths.py").is_file():
+            if str(_candidate) not in _sys.path:
+                _sys.path.insert(0, str(_candidate))
+            break
+    import vsit_paths
+
+    return vsit_paths
+
+
 _TEAM_VER_ROW_RE = re.compile(
     r"^\|\s*(\d{4}-\d{2}-\d{2}|<[^|]*>)\s*\|[^|]*\|\s*([^|]+?)\s*\|", re.MULTILINE
 )
@@ -109,7 +129,7 @@ def resolve_root(plugin_root: str, project_dir: Path) -> tuple[Path, str, bool]:
     than tool-probe's own candidate ordering).
 
     root_is_trusted is False exactly when plugin_root arrived empty AND project_dir does
-    not genuinely look like the team repo - the true "we don't actually know where the
+    not look like the team repo - the true "we don't actually know where the
     plugin is" case. Callers that execute anything found under `root` (run_tool_probe,
     run_extensions_show) must refuse to trust root-derived paths when this is False,
     never silently execute a guess. root still gets set to project_dir even when
@@ -446,7 +466,7 @@ def git_branch(root: Path) -> str:
 
 
 def read_team_preferences(project_dir: Path) -> dict:
-    p = project_dir / ".claude" / "team-preferences.json"
+    p = _vsit_paths().preferences_file(project_dir)
     try:
         data = json.loads(p.read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
@@ -570,14 +590,14 @@ def run_tool_probe(root: Path, project_dir: Path, root_is_trusted: bool = True) 
     test for this function passed root == project_dir, so the divergent (actually
     security-relevant) case had zero coverage.
 
-    Fix: when root and project_dir genuinely differ (plugin mode against a foreign
+    Fix: when root and project_dir differ (plugin mode against a foreign
     project - the only case this distinction can matter), ONLY the plugin's own
     trusted copy is ever considered; the project's copy is not even looked at, let
     alone executed. When they're the same directory (project/dogfood mode), behaviour
     is unchanged - there is no trust boundary to cross when reviewing this repo
     against itself. root_is_trusted (from resolve_root's own trust bit, see its
     docstring) must ALSO hold before the project's own copy is ever considered - a
-    root that only equals project_dir because resolution genuinely failed (not because
+    root that only equals project_dir because resolution failed (not because
     this really is dogfood mode) must not be treated as safe either; defaults True for
     any caller that hasn't been updated to pass it (this function's own project-mode
     tests, which never exercise the divergent case at all)."""
@@ -586,7 +606,7 @@ def run_tool_probe(root: Path, project_dir: Path, root_is_trusted: bool = True) 
         return cached
     if not root_is_trusted:
         # root came from a FAILED resolution (resolve_root's fallback), which means it
-        # equals project_dir despite not being genuinely verified - "only check root's
+        # equals project_dir despite not being verified - "only check root's
         # copy" would silently check the untrusted project's copy anyway under a
         # different variable name. Nothing under either root is safe to execute here;
         # refuse the probe entirely rather than guess.
@@ -632,13 +652,13 @@ def run_tool_probe(root: Path, project_dir: Path, root_is_trusted: bool = True) 
 def run_extensions_show(root: Path, project_dir: Path, root_is_trusted: bool = True) -> str:
     """2026-08-14 Fable-model audit finding (C1), same class as run_tool_probe just
     above: this always executes `root / "scripts" / "extensions.py"` - fine when root
-    is genuinely the plugin's own directory, but if resolve_root's own resolution
+    is the plugin's own directory, but if resolve_root's own resolution
     failed (see its docstring), root silently became project_dir, and this would
     execute the FOREIGN, untrusted project's own extensions.py, triggered by nothing
     more than the project containing docs/team-extensions.md. root_is_trusted (from
     resolve_root's own trust bit) gates the execution branch - untrusted root falls
     back to the safe, non-executing "just read the markdown" path instead, same as
-    the script-genuinely-absent case already does."""
+    the script-absent case already does."""
     if not (project_dir / "docs" / "team-extensions.md").is_file():
         return ""
     ext = root / "scripts" / "extensions.py" if root_is_trusted else None
@@ -671,7 +691,9 @@ def resolve_preferences(project_dir: Path) -> dict:
 
     Returns {"extra_formats": list[str], "regulatory_citations": bool,
     "large_context_review_split": bool, "parallel_dispatch_via_workflow": bool,
-    "standards_critique": bool, "map_skeleton": bool}."""
+    "standards_critique": bool, "map_skeleton": bool, "probe_cache": bool,
+    "data_profiling": bool,
+    "autonomous_mode": bool}."""
     prefs = read_team_preferences(project_dir)
     # Project setting wins if this project has ever explicitly set it (even to "off" -
     # write_team_preferences always records extra_formats/regulatory_citations once a
@@ -703,6 +725,129 @@ def resolve_preferences(project_dir: Path) -> dict:
         map_skeleton_on = prefs["map_skeleton"]
     else:
         map_skeleton_on = machine_defaults.get("default_map_skeleton", False)
+    # probe_cache (2026-08-18): go pre-computes the engage probe to
+    # .claude/engage-probe.json so slow corp boxes skip the in-session minutes. ON by
+    # default - it is a pure accelerator (absent/stale cache = the live probe exactly
+    # as before, so a plain `claude` + manual /engage is never broken by it); an
+    # explicit false disables both the go-time write and the serving side.
+    probe_cache_on = prefs.get("probe_cache", True)
+    # data_profiling (2026-08-24): whether the team may run the deterministic data tools -
+    # profile_temporal (time as a dimension: range, gaps, freshness, cadence) and tag_columns
+    # (FIBO-grounded column meanings). ON by default, because both emit AGGREGATES ONLY and
+    # are therefore the SAFER way to characterise client data: the alternative is an agent
+    # reading records into context, and anything an agent reads goes to the model provider.
+    # Two tiers with key-presence precedence, same as map_skeleton/docx: a project's explicit
+    # choice wins, else this machine's installer default, else on. Off is for an environment
+    # that forbids reading client data with any tool at all - a governance decision, so it
+    # must be expressible at both levels.
+    # document_map (2026-08-25): whether the team may inventory a documentation tree with
+    # doc_skeleton before deciding what to read. ON by default at BOTH tiers - it is pure
+    # orientation and the alternative is opening documents at random, which is unbounded and
+    # pulls content into context that may never be needed. Anthropic's own retrieval guidance
+    # points the same way: under ~200k tokens, orientation beats retrieval infrastructure.
+    # guard_daemon (2026-08-25): the persistent guard process. ON by default at both tiers -
+    # it runs the SAME guard code, just without paying an interpreter cold start per hook
+    # invocation (~625ms vs ~211ms per call on Windows), so the old opt-in default was
+    # costing every user that difference to guard against a risk that never materialised.
+    # run-guard.sh reads the same two files directly in shell; this mirrors it so the
+    # setting is visible and toggleable rather than being an invisible shell behaviour.
+    if "guard_daemon" in prefs:
+        guard_daemon_on = bool(prefs["guard_daemon"])
+    else:
+        guard_daemon_on = bool(machine_defaults.get("default_guard_daemon", True))
+    if "document_map" in prefs:
+        document_map_on = bool(prefs["document_map"])
+    else:
+        document_map_on = bool(machine_defaults.get("default_document_map", True))
+    if "data_profiling" in prefs:
+        data_profiling_on = bool(prefs["data_profiling"])
+    else:
+        data_profiling_on = bool(machine_defaults.get("default_data_profiling", True))
+    # evidence_room (2026-08-19): a single self-contained HTML pack assembled at close
+    # from evidence the engagement already produced. OFF by default and project-scoped
+    # with no machine tier - whether a project wants an auditor-facing pack is a fact
+    # about that project's governance, not about this machine, and an opt-in artifact
+    # must never appear in a folder nobody asked for it in.
+    evidence_room_on = prefs.get("evidence_room", False)
+    # autonomous_mode (2026-08-20, re-scoped 2026-08-21 on the owner's "auto should be per
+    # jira not entire project"): whether the [j] screen may OFFER an unattended run. It is a
+    # KILL SWITCH, not an enabler - absent means the option is offered, an explicit false
+    # removes it from that project entirely.
+    #
+    # Nothing becomes autonomous because of this. Autonomy is decided per TICKET and needs
+    # three separate deliberate acts every time: toggle unattended on the ticket screen,
+    # confirm on the pre-flight screen, and (if code is to run) tick execution consent
+    # there too. A project-wide "this project runs autonomously" mode was the wrong shape -
+    # it made a standing property out of a per-piece-of-work decision.
+    autonomous_mode_on = prefs.get("autonomous_mode", True) is not False
+    # autonomous_default (2026-08-25, owner: "i dont understand why we wouldnt have an auto
+    # param then"). The kill switch above defaults to ON, so turning "auto mode on" changed
+    # nothing observable - a setting that reads as an enabler but only ever removes an
+    # option is a confusing shape, and this is the enabler it implied.
+    #
+    # It ARMS the unattended toggle for new work, so the run you were going to start
+    # unattended starts that way without reaching for Ctrl-T every time. It does NOT skip
+    # the pre-flight: that screen is the authorisation, it is where data attestation,
+    # execution consent and the spend ceiling are answered, and an unattended run must
+    # never begin without a human passing through it. Arming changes the DEFAULT ANSWER to
+    # one question; it never removes the question. OFF by default at both tiers (owner's
+    # decision, 2026-08-25, after briefly trying the opposite): unattended stays opt-in.
+    # A project inheriting armed autonomy from a machine setting nobody remembers choosing
+    # is the standing-autonomy shape the per-ticket rule exists to prevent, and the
+    # pre-flight being a real gate is not a reason to make the cautious answer harder to
+    # keep. Turning it on is one setting, per project, chosen deliberately.
+    # The kill switch above still wins: a project that removed the option cannot be armed.
+    # new_window (2026-08-25): open an UNATTENDED session in its own terminal window rather
+    # than replacing the launcher. Only consulted for unattended runs - see
+    # virt_team_launcher._new_window_wanted for why that is not a preference but a
+    # consequence: the launcher's live status view can only exist if the launcher is still
+    # alive, and it can only still be alive if the session did not replace it.
+    #
+    # OFF by default (owner, 2026-08-25: "for now turn this feature off by default"), after
+    # a run of platform-specific faults that each only appeared on a real Windows desktop:
+    # no window and no session at all, then a same-window fallback because a PowerShell alias
+    # is invisible to which(). Each is fixed and verified, but the pattern is the point -
+    # this feature touches the one thing that must never break, which is a session actually
+    # starting, and it has broken it more than once. Opt-in until it has a boring week.
+    #
+    # History, because the default has moved three times and the reasoning should not have to
+    # be reconstructed: it shipped ON, broke on Windows, went OFF, went ON again once proven
+    # on the platform that broke it, and is OFF again now. Verified on WINTEST,
+    # Windows Server 2025 / PowerShell 5.1, 2026-08-25: powershell.exe found, the spawned
+    # command executes, `claude --version` runs INSIDE the new console and exits 0, and a
+    # command that cannot be resolved reports failure so the caller falls back to launching
+    # in place. Three causes were fixed to get there - the call operator (without it
+    # PowerShell prints the command instead of running it), CREATE_NEW_CONSOLE rather than
+    # DETACHED_PROCESS (a detached child has no console to draw in), and resolving the
+    # target before claiming a launch.
+    #
+    # Not verified: that a window is VISIBLE. WINTEST is Server Core with no desktop, so the
+    # process was proven to run, not to be seen. On a desktop Windows CREATE_NEW_CONSOLE is
+    # what produces a window, and -NoExit keeps it open carrying any error.
+    if "new_window" in prefs:
+        new_window_on = bool(prefs["new_window"])
+    else:
+        new_window_on = bool(machine_defaults.get("default_new_window", False))
+    if "autonomous_default" in prefs:
+        autonomous_default_on = bool(prefs["autonomous_default"])
+    else:
+        autonomous_default_on = bool(machine_defaults.get("default_autonomous_default", False))
+    autonomous_default_on = autonomous_default_on and autonomous_mode_on
+    # qa_depth (2026-08-20): how much INDEPENDENT QA a build buys. "auto" derives it from
+    # the work shape; "deep" is today's full pass; "quick" narrows what gets AUTHORED
+    # (not what gets run) and always closes DoD: PARTIAL. Deliberately no "none" - QA's
+    # existence and independence are not tierable, only its breadth. Project-scoped with
+    # no machine tier: how much assurance a project's code needs is a fact about that
+    # project. An unrecognised value resolves to "auto" rather than silently reducing QA.
+    qa_depth = str(prefs.get("qa_depth") or "auto").strip().lower()
+    if qa_depth not in ("auto", "quick", "deep", "audit"):
+        qa_depth = "auto"
+    # claude_debug (2026-09-14, owner request after a day of hook-latency and stale-cache
+    # reports on a corporate box): `virt-surv go` starts the session with Claude Code's own
+    # `--debug`, so hook timings and tool-call failures are visible without editing the
+    # launch command by hand. Off unless this project says so; no machine tier - debug is
+    # something you turn on where the problem is.
+    claude_debug_on = bool(prefs.get("claude_debug", False))
     return {
         "extra_formats": extra_formats,
         "regulatory_citations": citations_on,
@@ -710,6 +855,16 @@ def resolve_preferences(project_dir: Path) -> dict:
         "parallel_dispatch_via_workflow": workflow_dispatch_on,
         "standards_critique": standards_critique_on,
         "map_skeleton": map_skeleton_on,
+        "probe_cache": probe_cache_on,
+        "data_profiling": data_profiling_on,
+        "document_map": document_map_on,
+        "guard_daemon": guard_daemon_on,
+        "evidence_room": evidence_room_on,
+        "autonomous_mode": autonomous_mode_on,
+        "autonomous_default": autonomous_default_on,
+        "new_window": new_window_on,
+        "claude_debug": claude_debug_on,
+        "qa_depth": qa_depth,
     }
 
 
@@ -741,6 +896,17 @@ def resolve_integrations(project_dir: Path) -> dict:
             "tool_prefix": str(jira.get("tool_prefix") or "mcp__atlassian"),
             "project_key": str(jira.get("project_key") or ""),
             "mirror": "live" if jira.get("mirror") == "live" else "close-only",
+            # The EXACT target state for the close transition, or "" for never (the
+            # default). The docs used to say both "status transitions remain human-only"
+            # and "transition to done at close", nothing enforced either, and the model
+            # picked a target from whatever the board happened to offer - a coin toss on
+            # any board with several done-ish states. Owner decision 2026-09-09:
+            # configurable, default off. Unset means the team comments and attaches and
+            # leaves the workflow state to the human.
+            "done_transition": str(jira.get("done_transition") or ""),
+            # Show every write instead of making it. There was no such mode: `mirror`
+            # chooses close-only vs live, which is WHEN to post, never WHETHER.
+            "dry_run": jira.get("dry_run") is True,
         }
     pr = raw.get("pr_comments")
     if isinstance(pr, dict) and pr.get("enabled") is True:
@@ -764,7 +930,10 @@ def integrations_report_line(integrations: dict) -> str:
     if jira.get("enabled"):
         bits.append(
             f"jira:on({jira['mirror']},key={jira['project_key'] or 'UNSET'},"
-            f"tools={jira['tool_prefix']})"
+            f"tools={jira['tool_prefix']},"
+            f"transition={jira['done_transition'] or 'NONE'}"
+            + (",DRY-RUN" if jira.get("dry_run") else "")
+            + ")"
         )
     pr = integrations.get("pr_comments") or {}
     if pr.get("enabled"):
@@ -788,12 +957,36 @@ def _stamp_team_session(project_dir: Path) -> None:
     if not sid:
         return
     try:
-        art = project_dir / "artifacts"
+        art = _vsit_paths().engagements_dir(project_dir)
         art.mkdir(parents=True, exist_ok=True)
-        (art / ".team-session.json").write_text(
-            json.dumps({"session": sid, "stamped": _dt.date.today().isoformat()}) + "\n",
-            encoding="utf-8",
-        )
+        stamp = art / ".team-session.json"
+        # LIST FORMAT, appended (2026-09-12 audit, H-13). engagement_state moved the stamp
+        # to a capped list of session ids so two sessions in one project both stay armed,
+        # and this duplicate kept writing the single-id shape - so every probe run REPLACED
+        # the list with one id and disarmed every other session. Same record shape as
+        # engagement_state.stamp_team_session, newest first, capped at eight, the legacy
+        # keys kept for readers that only know the old shape.
+        try:
+            existing = json.loads(stamp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - absent or unreadable: start a fresh stamp
+            existing = {}
+        entries: list = []
+        if isinstance(existing, dict):
+            for e in existing.get("sessions") or []:
+                if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"] != sid:
+                    entries.append({"id": e["id"], "stamped_at": str(e.get("stamped_at") or "")})
+            legacy = existing.get("session_id") or existing.get("session")
+            if isinstance(legacy, str) and legacy and legacy != sid:
+                if not any(e["id"] == legacy for e in entries):
+                    entries.append({"id": legacy, "stamped_at": str(existing.get("stamped") or "")})
+        now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+        record = {
+            "session_id": sid,
+            "session": sid,
+            "stamped": _dt.date.today().isoformat(),
+            "sessions": [{"id": sid, "stamped_at": now}, *entries][:8],
+        }
+        stamp.write_text(json.dumps(record) + "\n", encoding="utf-8")
     except OSError:
         pass  # advisory - never fail the probe over it
 
@@ -814,14 +1007,30 @@ def build_report(plugin_root_arg: str, project_dir: Path) -> str:
     citations_on = resolved["regulatory_citations"]
     review_split_on = resolved["large_context_review_split"]
     workflow_dispatch_on = resolved["parallel_dispatch_via_workflow"]
-    standards_critique_on = resolved["standards_critique"]
+    # standards_critique deliberately NOT printed (token audit Track C, 2026-08-18): the
+    # preference is read from team-preferences.json by its actual consumers (launcher,
+    # installer, DoD text) - no skill or agent ever branched on the probe line, so it was
+    # dead output on every open. The preference itself stays in resolve_prefs.
     map_skeleton_on = resolved["map_skeleton"]
     tool_report = run_tool_probe(root, project_dir, root_is_trusted)
     extensions_block = run_extensions_show(root, project_dir, root_is_trusted)
     drift = map_drift_summary(project_dir, map_skeleton_on)
 
+    # The two directories every open reads from besides the project itself, printed as
+    # absolute paths (2026-09-13 framework review, step 1.10). Eight of nine plugin-mode eval
+    # runs that day failed on path guessing (`$PLUGIN_ROOT/references/...`, a listing above
+    # the project root, the module form from an install) - defects of the open, not of the
+    # guards. A path the probe prints is a path the session never has to reconstruct.
+    # DOUBLE_HOOKS (2026-09-13 framework review, step 3.8): the plugin is installed AND this
+    # project is the team repo itself, so both hook registrations fire and every guard runs
+    # twice per tool call. Not a safety problem (the same checks, twice) but a real cost on
+    # the corporate boxes every other latency fix here exists for; the open tells the user.
+    double_hooks = bool(plugin_root_arg) and _looks_like_team_repo(project_dir)
     lines = [
         f"PLUGIN_ROOT={pr_display}",
+        f"DOUBLE_HOOKS={'1' if double_hooks else '0'}",
+        f"REFERENCES_DIR={root / '.claude' / 'skills' / 'engage' / 'references'}",
+        f"SHARED_DIR={root / '.claude' / 'skills' / '.shared'}",
         f"OS={'Windows' if sys.platform == 'win32' else 'POSIX'}",
         f"PYTHON_VERSION={sys.version.split()[0]}",
         f"PLUGIN_VERSION={plugin_version}",
@@ -832,15 +1041,33 @@ def build_report(plugin_root_arg: str, project_dir: Path) -> str:
         f"REGULATORY_CITATIONS={'on' if citations_on else 'off'}",
         f"LARGE_CONTEXT_REVIEW_SPLIT={'on' if review_split_on else 'off'}",
         f"PARALLEL_DISPATCH_VIA_WORKFLOW={'on' if workflow_dispatch_on else 'off'}",
-        f"STANDARDS_CRITIQUE={'on' if standards_critique_on else 'off'}",
         f"MAP_SKELETON={'on' if map_skeleton_on else 'off'}",
     ]
+    # REQUEST_PENDING - the ABSOLUTE path, when a typed request is waiting (2026-08-27
+    # live report: "it checks plausible locations - we should tell Claude where it's
+    # written so no search is needed"). The skill named the path relative to "the project
+    # directory", which is a phrase, not a location: in plugin mode the cwd and the project
+    # root are different things, and this repo's own probe-contract already documents a
+    # corp-Windows shell that resets cwd mid-open. Given a relative path and an ambiguous
+    # anchor, a model does the reasonable thing and starts looking - which costs turns and
+    # can miss. The probe already knows the project root for certain, so it says so.
+    #
+    # Absent when there is no request waiting: no line at all, matching the zero-added-
+    # output contract every other conditional field here follows.
+    request_file = project_dir / ".claude" / ".request-pending.txt"
+    try:
+        request_waiting = request_file.is_file()
+    except OSError:
+        request_waiting = False
+
     integ_line = integrations_report_line(resolve_integrations(project_dir))
     if integ_line:
         # Absent when everything is off (docs/INTEGRATIONS.md) - when present, the
         # engage flow reads .claude/skills/engage/references/integrations.md before
         # its first outward action.
         lines.append(integ_line)
+    if request_waiting:
+        lines.append(f"REQUEST_PENDING={request_file}")
     if drift:
         # Only appended when there's something to say - map_skeleton off, no map, no
         # Paths-glob entries, or nothing drifted all mean this line doesn't exist at all,

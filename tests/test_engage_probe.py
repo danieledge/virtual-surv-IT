@@ -5,7 +5,9 @@ parsing - the pieces where prose reproduction previously stood in for a mechanic
 
 from __future__ import annotations
 
+import os
 import json
+from pathlib import Path
 
 from scripts.engage_probe import (
     _ascii_safe,
@@ -352,6 +354,18 @@ def test_resolve_preferences_returns_dict_matching_build_report(tmp_path, monkey
         "parallel_dispatch_via_workflow": True,  # built-in default, no machine tier
         "standards_critique": False,  # built-in default, no machine tier
         "map_skeleton": False,  # built-in default
+        "probe_cache": True,  # built-in default (2026-08-18)
+        "evidence_room": False,  # opt-in, off by default (2026-08-19)
+        "autonomous_mode": True,  # kill switch, not an enabler - per-ticket decision (2026-08-21)
+        # ...and the enabler it implied, which stays opt-in (owner, 2026-08-25):
+        # unattended is a deliberate per-project choice, never inherited.
+        "autonomous_default": False,
+        "new_window": False,  # opt-in for now (owner, 2026-08-25)
+        "claude_debug": False,  # project-only diagnostic switch (owner, 2026-09-14)
+        "data_profiling": True,  # aggregates-only data tools, on by default (2026-08-24)
+        "document_map": True,  # doc-tree orientation, on by default both tiers (2026-08-25)
+        "guard_daemon": True,  # persistent guard process, on by default both tiers (2026-08-25)
+        "qa_depth": "auto",  # derived from work shape unless set (2026-08-20)
     }
 
 
@@ -365,6 +379,18 @@ def test_resolve_preferences_all_builtin_defaults_when_nothing_set(tmp_path, mon
         "parallel_dispatch_via_workflow": True,
         "standards_critique": False,
         "map_skeleton": False,
+        "probe_cache": True,  # 2026-08-18: on by default - a pure accelerator
+        "evidence_room": False,  # 2026-08-19: opt-in evidence pack, off by default
+        "autonomous_mode": True,  # kill switch, not an enabler - per-ticket decision (2026-08-21)
+        # ...and the enabler it implied, which stays opt-in (owner, 2026-08-25):
+        # unattended is a deliberate per-project choice, never inherited.
+        "autonomous_default": False,
+        "new_window": False,  # opt-in for now (owner, 2026-08-25)
+        "claude_debug": False,  # project-only diagnostic switch (owner, 2026-09-14)
+        "data_profiling": True,  # aggregates-only data tools, on by default (2026-08-24)
+        "document_map": True,  # doc-tree orientation, on by default both tiers (2026-08-25)
+        "guard_daemon": True,  # persistent guard process, on by default both tiers (2026-08-25)
+        "qa_depth": "auto",  # 2026-08-20: QA breadth, derived unless set
     }
 
 
@@ -381,7 +407,10 @@ def test_resolve_preferences_standards_critique_project_override(tmp_path, monke
     assert resolved["standards_critique"] is True
 
 
-def test_build_report_emits_standards_critique_on_when_set(tmp_path):
+def test_build_report_never_prints_standards_critique(tmp_path):
+    """The preference resolves (test above) but is deliberately NOT a probe line - it had
+    zero prompt consumers, so printing it was dead output on every open (token audit
+    Track C, 2026-08-18). Pin the removal so it doesn't quietly return."""
     (tmp_path / ".claude-plugin").mkdir()
     (tmp_path / ".claude-plugin" / "plugin.json").write_text(
         json.dumps({"version": "9.9.9"}), encoding="utf-8"
@@ -395,7 +424,7 @@ def test_build_report_emits_standards_critique_on_when_set(tmp_path):
         json.dumps({"standards_critique": True}), encoding="utf-8"
     )
     out = build_report("", tmp_path)
-    assert "STANDARDS_CRITIQUE=on" in out
+    assert "STANDARDS_CRITIQUE" not in out
 
 
 def test_build_report_emits_all_fields_repo_as_project(tmp_path):
@@ -408,6 +437,10 @@ def test_build_report_emits_all_fields_repo_as_project(tmp_path):
     )
     out = build_report("", tmp_path)
     assert "PLUGIN_ROOT=repo-as-project" in out
+    # 1.10 (framework review 2026-09-13): the two reference roots are printed absolute so the
+    # open never guesses `$PLUGIN_ROOT/references/...` (the plugin-path-guess tripwire).
+    assert f"REFERENCES_DIR={tmp_path / '.claude' / 'skills' / 'engage' / 'references'}" in out
+    assert f"SHARED_DIR={tmp_path / '.claude' / 'skills' / '.shared'}" in out
     assert "PLUGIN_VERSION=9.9.9" in out
     assert "VERSION_CHANGED=yes" in out  # no map at all - first engagement
     assert "REGULATORY_CITATIONS=on" in out  # default when no preferences file
@@ -654,7 +687,16 @@ def test_map_drift_summary_cache_invalidates_on_mtime_change(tmp_path, monkeypat
     first = ep.map_drift_summary(tmp_path, map_skeleton_on=True)
     assert calls["n"] == 1
 
-    f.write_text("threshold = 2\n", encoding="utf-8")  # real write - mtime moves forward
+    # The mtime is set EXPLICITLY rather than trusted to move on its own. The cache
+    # signature is (path, mtime, size) and these two contents are the same length, so
+    # invalidation here rides entirely on mtime - and two writes this close together can
+    # land on the same one, depending on the filesystem's timestamp granularity and how
+    # busy the machine is. That made this test fail roughly once per full-suite run and
+    # pass every time it was run alone (2026-08-28), which is the worst kind of red:
+    # it teaches you to re-run rather than to look.
+    f.write_text("threshold = 2\n", encoding="utf-8")
+    later = f.stat().st_mtime + 10
+    os.utime(f, (later, later))
     second = ep.map_drift_summary(tmp_path, map_skeleton_on=True)
     assert calls["n"] == 2, "a changed file must invalidate the cache and recompute for real"
     assert first == second == "1 of 1 area(s): rules"  # never fingerprinted -> always drifted
@@ -1054,7 +1096,7 @@ def test_resolve_root_trusts_repo_as_project_when_manifest_names_the_team(tmp_pa
 
 def test_resolve_root_does_not_trust_an_unverified_foreign_project(tmp_path):
     """2026-08-14 Fable-model audit finding (C1): no --plugin-root AND the project
-    does not look like the team repo - resolution genuinely failed. root still falls
+    does not look like the team repo - resolution failed. root still falls
     back to project_dir (nothing better available for display/version reads), but
     trusted must be False - this is the exact condition run_tool_probe/
     run_extensions_show must refuse to execute anything under root for."""
@@ -1085,8 +1127,7 @@ def test_run_tool_probe_never_executes_an_untrusted_roots_script(tmp_path):
 
 
 def test_run_tool_probe_still_works_normally_when_root_is_trusted(tmp_path):
-    """Confirms the fix didn't just make this function always refuse - a genuinely
-    trusted root (the default, matching every pre-existing caller) still probes."""
+    """Confirms the fix didn't just make this function always refuse - a trusted root (the default, matching every pre-existing caller) still probes."""
     import scripts.engage_probe as ep
 
     scripts_dir = tmp_path / "scripts"
@@ -1101,7 +1142,7 @@ def test_run_tool_probe_still_works_normally_when_root_is_trusted(tmp_path):
 
 def test_run_extensions_show_never_executes_an_untrusted_roots_script(tmp_path):
     """Same fix, same shape, for extensions.py - a planted scripts/extensions.py must
-    never run when root_is_trusted is False, even though the project genuinely has a
+    never run when root_is_trusted is False, even though the project has a
     docs/team-extensions.md (the only gate that currently exists on this path)."""
     import scripts.engage_probe as ep
 
@@ -1281,3 +1322,75 @@ def test_build_report_carries_integrations_line_only_when_on(tmp_path, monkeypat
     )
     out = build_report("", tmp_path)
     assert "INTEGRATIONS=jira:on(close-only,key=SURV," in out
+
+
+def test_the_probe_gives_the_absolute_path_of_a_waiting_request(tmp_path):
+    """Live report: a session "checks plausible locations" for the typed request.
+
+    The skill named it relative to "the project directory" - which is a phrase, not a
+    location. In plugin mode the cwd and the project root are different things, and
+    probe-contract.md documents a corp-Windows shell that resets cwd mid-open. Given a
+    relative path and an ambiguous anchor, a model reasonably starts looking, which costs
+    turns and can miss. The probe knows the root for certain, so it says so."""
+    (tmp_path / ".claude").mkdir()
+    request = tmp_path / ".claude" / ".request-pending.txt"
+    request.write_text("write a report on comms surveillance\n", encoding="utf-8")
+    report = build_report("", tmp_path)
+    line = [ln for ln in report.splitlines() if ln.startswith("REQUEST_PENDING=")]
+    assert line, "a waiting request must be announced"
+    given = Path(line[0].split("=", 1)[1])
+    assert given.is_absolute(), "a relative path is what caused the search"
+    assert given == request
+
+
+def test_no_waiting_request_adds_no_line(tmp_path):
+    """Zero added output when there is nothing to say - the contract every other
+    conditional field in this report follows."""
+    (tmp_path / ".claude").mkdir()
+    report = build_report("", tmp_path)
+    assert "REQUEST_PENDING=" not in report
+
+
+def test_the_skill_tells_the_model_not_to_search(tmp_path):
+    """The probe field only helps if the instruction points at it. Fragments, not
+    sentences: the source is hard-wrapped."""
+    root = Path(__file__).resolve().parents[1]
+    text = (root / ".claude" / "skills" / "engage" / "SKILL.md").read_text(encoding="utf-8") + (
+        root / ".claude" / "skills" / "engage" / "references" / "launcher-flags.md"
+    ).read_text(
+        encoding="utf-8"
+    )  # the flag contract moved to the reference on 2026-09-13 (step 4.4)
+    assert "REQUEST_PENDING=" in text, "the skill must name the field the probe emits"
+    assert "do not go looking for it" in text
+
+
+# ------------------------------------------------ 2026-09-13 framework review, step 3.8
+
+
+def test_double_registration_is_reported_when_the_plugin_is_installed_and_the_project_is_the_repo(
+    tmp_path,
+):
+    """Plugin installed + repo opened as the project = both hook registrations fire and every
+    guard runs twice per call. The probe names it; the open tells the user."""
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text(
+        '{"version": "9.9.9"}', encoding="utf-8"
+    )
+    (tmp_path / "CHANGELOG.md").write_text("## [9.9.9] - x\n\n- a\n", encoding="utf-8")
+    assert "DOUBLE_HOOKS=0" in build_report("", tmp_path)  # repo-as-project alone: one registration
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "team-operating-guide.md").write_text("# guide\n", encoding="utf-8")
+    (tmp_path / ".claude" / "hooks").mkdir(parents=True)
+    (tmp_path / ".claude" / "hooks" / "run-guard.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    plugin = tmp_path / "cache" / "plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"version": "9.9.9"}', encoding="utf-8")
+    # Now make the project the team repo itself (the manifest names the team) with the
+    # plugin ALSO installed: both registrations fire.
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text(
+        '{"name": "compliance-surveillance-team", "version": "9.9.9"}', encoding="utf-8"
+    )
+    assert "DOUBLE_HOOKS=1" in build_report(str(plugin), tmp_path)
+    assert "DOUBLE_HOOKS=0" in build_report("", tmp_path), (
+        "repo-as-project alone is one registration"
+    )

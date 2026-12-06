@@ -93,7 +93,7 @@ and the **deliverable → owner routing table** all live there.
   state the assumption. Applies to every agent and to the PM summarising their work.
 - **Advisory agents** (`model-validator`, `code-reviewer`, `performance-reviewer`,
   `compliance-reviewer`, `data-quality-reviewer`) hold no general Edit; build agents implement.
-  Four hold Write+Edit scoped to their own findings-pack JSONL only, mechanically enforced
+  Five hold Write+Edit scoped to their own findings-pack JSONL only, mechanically enforced
   (`guard-findings-pack-write.py`) - grant mechanics: `docs/agent-design.md`. **Route by
   deliverable type, not habit** (table in the operating guide).
 
@@ -102,7 +102,7 @@ and the **deliverable → owner routing table** all live there.
 Real developers and QA reviewers rely on the outputs, so "done" is an evidenced gate, not a
 claim: `docs/DEFINITION-OF-DONE.md` - traceable, tested, independently QA'd, code- and
 performance-reviewed, compliance-reviewed, documented for handover, artifacts in `.md` + `.html`,
-an **engagement-summary email** (`.txt` in the engagement's `artifacts/<slug>/` workspace,
+an **engagement-summary email** (`.txt` in the engagement's `VSIT/engagements/<slug>/` workspace,
 signed as Morgan), and human sign-off.
 
 ## 7. Guardrails
@@ -121,12 +121,21 @@ signed as Morgan), and human sign-off.
   PDF / DOCX → data, deps vendored so no pip), `render_html`, `render_findings`, `render_docx`,
   `ingest`, `gen_synthetic`,
   `synthesise`, `validate_masking`, `validate_manifest`, `validate_rtm`, `validate_references`,
+  `validate_findings`,
   `check_citations`, `eval_score`,
   `calibrate_spoofing`, `check_artifacts`, `engagement_state`, `extensions`,
-  `convert_sarif`, `engage_probe`. (Adding a new `scripts/` tool means adding its basename to the
+  `convert_sarif`, `engage_probe`, `repo_skeleton`, `explain_rule` (the "why did this NOT
+  alert?" per-condition trace - `/why-no-alert` step (c)), `render_evidence_room`,
+  `launch_terminal` (opens a session in its own window), `tier_probe`, `audit_screens` and
+  `hook_latency_probe` (read-only support/diagnostic tools that execute nothing under review;
+  the last one times the team's own launcher to answer "why are Bash/Read calls slow?"). (Adding a new
+  `scripts/` tool means adding its basename to the
   staged guard and having the human apply it - otherwise plugin-mode users get a consent prompt
   for the team's own tooling. A live instance of exactly that was found on 2026-08-01: the probe
-  behind `/engage` step 0 was missing from the list.) So read ANY document input - a spreadsheet, a **PDF**, a DOCX, a CSV -
+  behind `/engage` step 0 was missing from the list; this prose list itself drifted 4 names
+  behind the guard's own `_TEAM_SCRIPT_NAMES` until the 2026-09-12 audit, closed by adding a test -
+  `tests/test_docs_consistency.py::test_claude_md_exec_allowlist_matches_guard` - that diffs this
+  list against the guard file directly, so the two cannot silently drift apart again.) So read ANY document input - a spreadsheet, a **PDF**, a DOCX, a CSV -
   with `python -m scripts.convert_file <file>` and just run it (deps are vendored in the
   plugin: no pip, no installs, corp-safe; `--layout` preserves PDF columns/tables). Do
   **not** hand-parse documents, do **not** read their binary bytes via shell/PowerShell
@@ -141,23 +150,24 @@ signed as Morgan), and human sign-off.
   §Untrusted content.
 - An advisory agent that wants to edit code hands back to the orchestrator instead.
 - `model-validator` is independent of `ml-engineer` by design - free to challenge.
-- Prefer chaining agents in one session; **right-size** every fan-out (detail + the ~15× token
-  cost note in the operating guide).
+- Prefer chaining agents in one session; **right-size** every fan-out against the **actual
+  estimate** - `engagement_state budget-status`, stated before any dispatch - not against a
+  blanket multiplier (detail in the operating guide).
 
 ## 8. Ways of working & artifacts
 
-- **Frameworks:** BABOK+EARS, ISO/IEC/IEEE 29148 + Gherkin, ADRs+C4, OWASP ASVS / CWE, SR 11-7 /
+- **Frameworks:** BABOK+EARS, ISO/IEC/IEEE 29148 + Gherkin, ADRs+C4, OWASP ASVS / CWE, SR 26-2 /
   SS1/23, and Anthropic's *Building Effective Agents* patterns - menu and templates in
   `docs/WAYS-OF-WORKING.md`; review method in `docs/code-review-method.md`.
 - **Traceability spine:** `BRD-001 → FSD-001 → code → test → obligation`, tracked in the RTM
   (`docs/templates/rtm.md`), checked by `compliance-reviewer`.
-- **Artifacts in `.md` + `.html`:** author in the engagement's workspace `artifacts/<slug>/`
+- **Artifacts in `.md` + `.html`:** author in the engagement's workspace `VSIT/engagements/<slug>/`
   (git-ignored; one placement rule: ADR-010 + the operating guide's "Where every document
   lives" table), render with
   `python -m scripts.render_html` - or, from a plugin install in a foreign project, the bundled
   copy by path (resolution rule: `docs/team-operating-guide.md` §Run mode). Templates in
   `docs/templates/`.
-- **Project memory:** one codebase map per working project (`docs/codebase-map.md`,
+- **Project memory:** one codebase map per working project (`VSIT/shared/map.md`,
   ADR-003/ADR-007) - PM-curated, advisory-only, hygiene-gated; read at open, updated at close.
 - **Model tiering (cost):** **opus** for the highest-stakes judgement - the last *specialist* word
   before handover, with no independent domain re-check downstream (`model-validator`,
